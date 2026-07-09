@@ -1,0 +1,130 @@
+<#
+.SYNOPSIS
+    Bootstraps a new (or existing) repo with the claude-templates .NET baseline.
+
+.DESCRIPTION
+    Copies the starter files (build props, hooks, .editorconfig, .claude skills and
+    commands) and the baseline CLAUDE conventions into a target repo, replacing the
+    {{PROJECT_NAME}} placeholder. Existing files in the target are never overwritten;
+    they are reported and skipped. Optionally composes the DDD and PM modules.
+
+.PARAMETER TargetDir
+    Root of the repo to bootstrap. Must exist.
+
+.PARAMETER ProjectName
+    Solution/project prefix used to replace {{PROJECT_NAME}} (e.g. "Trakmark").
+
+.PARAMETER IncludeDdd
+    Also copy CLAUDE-domain-driven-design.md and import it from CLAUDE.md.
+
+.PARAMETER IncludePm
+    Also copy CLAUDE-product-manager.md and import it from CLAUDE.md.
+
+.EXAMPLE
+    .\Initialize-Project.ps1 -TargetDir C:\src\other\my-new-app -ProjectName MyNewApp -IncludeDdd
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true)][string] $TargetDir,
+    [Parameter(Mandatory = $true)][string] $ProjectName,
+    [switch] $IncludeDdd,
+    [switch] $IncludePm
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+if (-not (Test-Path $TargetDir -PathType Container)) {
+    Write-Error "Target directory not found: $TargetDir"
+    exit 1
+}
+$TargetDir = (Resolve-Path $TargetDir).Path
+$templateRoot = $PSScriptRoot
+$starter = Join-Path $templateRoot "starter"
+
+$copied = @()
+$skipped = @()
+
+function Copy-IfAbsent {
+    param([string] $Source, [string] $Destination)
+    if (Test-Path $Destination) {
+        $script:skipped += $Destination
+        return
+    }
+    $destDirName = Split-Path $Destination -Parent
+    if (-not (Test-Path $destDirName)) {
+        New-Item -ItemType Directory -Path $destDirName -Force | Out-Null
+    }
+    Copy-Item $Source $Destination
+    $script:copied += $Destination
+}
+
+# 1. Starter files (build props, hooks, editorconfig, .claude payload).
+Get-ChildItem -Path $starter -Recurse -File -Force | ForEach-Object {
+    $relative = $_.FullName.Substring($starter.Length).TrimStart("\")
+    Copy-IfAbsent -Source $_.FullName -Destination (Join-Path $TargetDir $relative)
+}
+
+# 2. Baseline conventions, with placeholder replacement.
+$baselineDest = Join-Path $TargetDir "CLAUDE-baseline.md"
+if (Test-Path $baselineDest) {
+    $skipped += $baselineDest
+} else {
+    $baseline = Get-Content (Join-Path $templateRoot "CLAUDE-baseline-dotnet.md") -Raw
+    $baseline = $baseline -replace "\{\{PROJECT_NAME\}\}", $ProjectName
+    [System.IO.File]::WriteAllText($baselineDest, $baseline, (New-Object System.Text.UTF8Encoding($false)))
+    $copied += $baselineDest
+}
+
+# 3. Optional modules.
+if ($IncludeDdd) {
+    Copy-IfAbsent -Source (Join-Path $templateRoot "CLAUDE-domain-driven-design.md") -Destination (Join-Path $TargetDir "CLAUDE-domain-driven-design.md")
+}
+if ($IncludePm) {
+    Copy-IfAbsent -Source (Join-Path $templateRoot "CLAUDE-product-manager.md") -Destination (Join-Path $TargetDir "CLAUDE-product-manager.md")
+}
+
+# 4. CLAUDE.md that imports the baseline (and modules), plus a project section stub.
+$claudeMd = Join-Path $TargetDir "CLAUDE.md"
+if (Test-Path $claudeMd) {
+    $skipped += "$claudeMd (add '@CLAUDE-baseline.md' import manually)"
+} else {
+    $lines = @(
+        "# $ProjectName conventions",
+        "",
+        "Baseline conventions (imported below) come from farooq-teqniqly/claude-templates;",
+        "update the template first, then re-sync the copy.",
+        "",
+        "@CLAUDE-baseline.md"
+    )
+    if ($IncludeDdd) { $lines += "@CLAUDE-domain-driven-design.md" }
+    if ($IncludePm) { $lines += "@CLAUDE-product-manager.md" }
+    $lines += @(
+        "",
+        "## What this is",
+        "",
+        "TODO: one paragraph on what $ProjectName is.",
+        "",
+        "## Project-specific rules",
+        "",
+        "TODO: rules that apply only to this repo. Do not duplicate baseline content here."
+    )
+    [System.IO.File]::WriteAllText($claudeMd, (($lines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding($false)))
+    $copied += $claudeMd
+}
+
+# 5. Activate the versioned hooks when the target is a git repo.
+if (Test-Path (Join-Path $TargetDir ".git")) {
+    & git -C $TargetDir config core.hooksPath .githooks
+    Write-Host "git core.hooksPath set to .githooks"
+}
+
+Write-Host ""
+Write-Host "Copied $($copied.Count) file(s):" -ForegroundColor Green
+$copied | ForEach-Object { Write-Host "  + $_" }
+if ($skipped.Count -gt 0) {
+    Write-Host "Skipped $($skipped.Count) existing file(s):" -ForegroundColor Yellow
+    $skipped | ForEach-Object { Write-Host "  = $_" }
+}
+Write-Host ""
+Write-Host "Next: fill in the TODO sections in CLAUDE.md, then run 'dotnet tool restore'."
