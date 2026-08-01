@@ -18,7 +18,9 @@
     Also copy CLAUDE-domain-driven-design.md and import it from CLAUDE.md.
 
 .PARAMETER IncludePm
-    Also copy CLAUDE-product-manager.md and import it from CLAUDE.md.
+    Also copy CLAUDE-product-manager.md and import it from CLAUDE.md. Use this only when
+    PM review behavior should be always on; the copied review-spec skill is the on-demand
+    form of the same thing, so do not use both.
 
 .EXAMPLE
     .\Initialize-Project.ps1 -TargetDir C:\src\other\my-new-app -ProjectName MyNewApp -IncludeDdd
@@ -55,7 +57,17 @@ function Copy-IfAbsent {
     if (-not (Test-Path $destDirName)) {
         New-Item -ItemType Directory -Path $destDirName -Force | Out-Null
     }
-    Copy-Item $Source $Destination
+
+    # Starter files may carry the {{PROJECT_NAME}} token (CI workflows reference
+    # "<name>.slnx"). Substitute it in place; files without the token are copied
+    # byte-for-byte so hook scripts keep their LF endings untouched.
+    $content = Get-Content $Source -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+    if ($content -and $content.Contains("{{PROJECT_NAME}}")) {
+        $content = $content -replace "\{\{PROJECT_NAME\}\}", $ProjectName
+        [System.IO.File]::WriteAllText($Destination, $content, (New-Object System.Text.UTF8Encoding($false)))
+    } else {
+        Copy-Item $Source $Destination
+    }
     $script:copied += $Destination
 }
 

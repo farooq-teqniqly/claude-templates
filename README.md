@@ -13,9 +13,10 @@ others).
 | `CLAUDE-domain-driven-design.md` | Optional module: domain modeling principles. |
 | `CLAUDE-product-manager.md` | Optional module: senior-PM spec review behavior. |
 | `openspec-idea-template.md` | Template for OpenSpec idea docs. |
-| `starter/` | Files copied verbatim into a new repo: `Directory.Build.props`, `Directory.Packages.props`, `global.json`, `nuget.config`, `dotnet-tools.json`, `.editorconfig`, `.gitattributes`, `.githooks/` (Conventional Commits + CSharpier hooks), and `.claude/` (skills + commands below). |
-| `starter/.claude/skills/` | `openspec-*` suite (7), `triage-bot-comments`, `coverage-report`, `verify-pr-checklist`. |
+| `starter/` | Files copied into a new repo: `Directory.Build.props`, `Directory.Packages.props`, `global.json`, `nuget.config`, `coverlet.runsettings`, `.config/dotnet-tools.json`, `.editorconfig`, `.gitattributes`, `.pr_agent.toml`, `.githooks/` (Conventional Commits + CSharpier hooks), `.github/` (CI below), and `.claude/` (skills + commands below). |
+| `starter/.claude/skills/` | `openspec-*` suite (7), `triage-bot-comments`, `coverage-report`, `verify-pr-checklist`, `review-spec`. |
 | `starter/.claude/commands/opsx/` | Short-form OpenSpec slash commands. |
+| `starter/.github/workflows/` | `ci.yaml` (build, test, SonarCloud quality gate; skips docs-only PRs) and `openspec-archive-check.yml` (fails a PR that leaves a completed OpenSpec change unarchived). |
 | `Initialize-Project.ps1` | Bootstrap script (Windows PowerShell 5.1 compatible). |
 
 ## Bootstrapping a new project
@@ -30,13 +31,22 @@ dotnet tool restore
 The script:
 
 1. Copies everything under `starter/` into the repo (existing files are skipped, never
-   overwritten).
+   overwritten), replacing `{{PROJECT_NAME}}` in the files that carry it -- currently
+   `ci.yaml`, which references `<ProjectName>.slnx`.
 2. Writes `CLAUDE-baseline.md` (the baseline with `{{PROJECT_NAME}}` replaced) and a
    `CLAUDE.md` that imports it via `@CLAUDE-baseline.md`, with TODO stubs for
    project-specific content.
 3. Optionally copies the DDD / PM modules and imports them too.
 4. Sets `git config core.hooksPath .githooks` so the Conventional Commits and CSharpier
    hooks fire.
+
+After bootstrapping, `ci.yaml` still needs `SONAR_TOKEN` in repository secrets and a
+SonarCloud project whose key matches `SONAR_PROJECT_KEY` -- or delete the
+`sonarqube-analysis` job and drop the fork guard on the `Run tests` step so tests run for
+every PR.
+
+`review-spec` (skill, on-demand) and `CLAUDE-product-manager.md` (`-IncludePm`, always-on
+context) are two forms of the same PM review behavior. Pick one; the skill is the default.
 
 ## Updating conventions
 
