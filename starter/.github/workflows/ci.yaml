@@ -55,10 +55,10 @@ jobs:
           dotnet-version: "10.0.x"
 
       - name: Restore dependencies
-        run: dotnet restore {{PROJECT_NAME}}.slnx
+        run: dotnet restore "{{PROJECT_NAME}}.slnx"
 
       - name: Build solution
-        run: dotnet build {{PROJECT_NAME}}.slnx --configuration Release --no-restore
+        run: dotnet build "{{PROJECT_NAME}}.slnx" --configuration Release --no-restore
 
       # Tests run here only for PRs from forks. A fork PR cannot read SONAR_TOKEN,
       # so the sonarqube-analysis job (which runs the same tests with coverage) is
@@ -67,7 +67,7 @@ jobs:
       # of running the suite twice.
       - name: Run tests
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
-        run: dotnet test {{PROJECT_NAME}}.slnx --configuration Release --no-build --verbosity normal
+        run: dotnet test "{{PROJECT_NAME}}.slnx" --configuration Release --no-build --verbosity normal
 
   sonarqube-analysis:
     runs-on: ubuntu-latest
@@ -115,7 +115,7 @@ jobs:
         run: dotnet tool install --global dotnet-sonarscanner --version 11.2.1
 
       - name: Restore dependencies
-        run: dotnet restore {{PROJECT_NAME}}.slnx
+        run: dotnet restore "{{PROJECT_NAME}}.slnx"
 
       - name: Begin SonarQube analysis
         run: |
@@ -130,11 +130,11 @@ jobs:
             /d:sonar.coverage.exclusions="${{env.SONAR_EXCLUSIONS}}"
 
       - name: Build solution
-        run: dotnet build {{PROJECT_NAME}}.slnx --configuration Release --no-restore
+        run: dotnet build "{{PROJECT_NAME}}.slnx" --configuration Release --no-restore
 
       - name: Run tests with coverage
         run: |
-          dotnet test {{PROJECT_NAME}}.slnx --configuration Release --no-build \
+          dotnet test "{{PROJECT_NAME}}.slnx" --configuration Release --no-build \
             --collect:"XPlat Code Coverage" --settings coverlet.runsettings
 
       - name: End SonarQube analysis

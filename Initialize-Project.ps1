@@ -63,7 +63,9 @@ function Copy-IfAbsent {
     # byte-for-byte so hook scripts keep their LF endings untouched.
     $content = Get-Content $Source -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
     if ($content -and $content.Contains("{{PROJECT_NAME}}")) {
-        $content = $content -replace "\{\{PROJECT_NAME\}\}", $ProjectName
+        # String.Replace, not -replace: the latter treats the replacement as a regex
+        # substitution string, so a name containing $1, $& or ${x} would be rewritten.
+        $content = $content.Replace("{{PROJECT_NAME}}", $ProjectName)
         [System.IO.File]::WriteAllText($Destination, $content, (New-Object System.Text.UTF8Encoding($false)))
     } else {
         Copy-Item $Source $Destination
@@ -83,7 +85,7 @@ if (Test-Path $baselineDest) {
     $skipped += $baselineDest
 } else {
     $baseline = Get-Content (Join-Path $templateRoot "CLAUDE-baseline-dotnet.md") -Raw
-    $baseline = $baseline -replace "\{\{PROJECT_NAME\}\}", $ProjectName
+    $baseline = $baseline.Replace("{{PROJECT_NAME}}", $ProjectName)
     [System.IO.File]::WriteAllText($baselineDest, $baseline, (New-Object System.Text.UTF8Encoding($false)))
     $copied += $baselineDest
 }

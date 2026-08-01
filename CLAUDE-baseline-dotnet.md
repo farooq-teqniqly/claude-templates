@@ -42,7 +42,8 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
 - `Directory.Build.props`: `Nullable` + `ImplicitUsings` enabled, `TreatWarningsAsErrors=true`
   (`CodeAnalysisTreatWarningsAsErrors=false` so `CA*` findings warn without failing the build),
   SonarAnalyzer.CSharp everywhere, test packages auto-injected into projects named `*Tests`.
-- **Formatting is owned by CSharpier** (local tool in `dotnet-tools.json`; use the
+- **Formatting is owned by CSharpier** (local tool in `.config/dotnet-tools.json`, the
+  location `dotnet tool restore` discovers by default; use the
   `format`/`check` subcommands). Do not hand-format; the pre-commit hook enforces it.
 - Version-controlled git hooks in `.githooks/`, activated via `core.hooksPath` (a
   best-effort build target sets it; fallback: `git config core.hooksPath .githooks`).
