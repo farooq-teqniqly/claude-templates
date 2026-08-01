@@ -12,6 +12,11 @@ trim_trailing_whitespace = true
 # "use primary constructor" suggestion, so it is turned off (there is no built-in analyzer that
 # errors on *using* a primary constructor -- the ban is enforced by convention and code review).
 dotnet_diagnostic.IDE0290.severity = none
+csharp_style_prefer_primary_constructors = false
+
+# Namespace must match folder structure (baseline convention).
+dotnet_style_namespace_match_folder = true
+dotnet_diagnostic.IDE0130.severity = warning
 
 # IDE0063: Use simple 'using' statement
 csharp_prefer_simple_using_statement = true:suggestion
@@ -19,7 +24,7 @@ csharp_prefer_simple_using_statement = true:suggestion
 csharp_indent_labels = one_less_than_current
 csharp_using_directive_placement = outside_namespace:silent
 csharp_prefer_braces = true:silent
-csharp_style_namespace_declarations = block_scoped:silent
+csharp_style_namespace_declarations = file_scoped:warning
 csharp_style_prefer_method_group_conversion = true:silent
 csharp_style_prefer_top_level_statements = true:silent
 csharp_prefer_system_threading_lock = true:suggestion
@@ -35,6 +40,17 @@ csharp_style_expression_bodied_local_functions = false:silent
 # Windows tooling requires CRLF; keep aligned with .gitattributes.
 [*.{sln,slnx,ps1,bat,cmd}]
 end_of_line = crlf
+
+[*.{json,yml,yaml}]
+indent_size = 2
+
+[*.{xml,csproj,props,targets,runsettings}]
+indent_size = 2
+
+# Two trailing spaces are a Markdown hard line break -- trimming them silently
+# reflows the rendered output.
+[*.md]
+trim_trailing_whitespace = false
 
 [*.{cs,vb}]
 #### Naming styles ####

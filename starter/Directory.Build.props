@@ -3,6 +3,8 @@
         <TargetFramework>net10.0</TargetFramework>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
+        <LangVersion>latest</LangVersion>
+        <EnableNETAnalyzers>true</EnableNETAnalyzers>
         <AnalysisLevel>latest</AnalysisLevel>
         <AnalysisMode>All</AnalysisMode>
         <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
@@ -17,18 +19,42 @@
         </PackageReference>
     </ItemGroup>
 
+    <PropertyGroup Condition="$(MSBuildProjectName.EndsWith('Tests'))">
+        <IsTestProject>true</IsTestProject>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+
+    <!--
+        Test stack auto-injected into every *Tests project. The runner and collector are
+        PrivateAssets=all so they stop at the test project instead of flowing to anything
+        that references it.
+    -->
     <ItemGroup Condition="$(MSBuildProjectName.EndsWith('Tests'))">
-        <PackageReference Include="coverlet.collector" />
+        <Using Include="Xunit" />
         <PackageReference Include="Microsoft.NET.Test.Sdk" />
         <PackageReference Include="xunit.v3" />
-        <PackageReference Include="xunit.runner.visualstudio" />
+        <PackageReference Include="xunit.runner.visualstudio">
+            <PrivateAssets>all</PrivateAssets>
+            <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+        </PackageReference>
+        <PackageReference Include="NSubstitute" />
+        <PackageReference Include="coverlet.collector">
+            <PrivateAssets>all</PrivateAssets>
+            <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+        </PackageReference>
     </ItemGroup>
 
-    <!-- Point git at the version-controlled hooks dir so the CSharpier pre-commit runs. -->
+    <!--
+        Point git at the version-controlled hooks dir so the CSharpier pre-commit runs.
+        Conditioned on .githooks, not .git: in a worktree or submodule .git is a file
+        pointing elsewhere, and the hooks dir is what actually has to exist for
+        core.hooksPath to mean anything. The git call is idempotent, and
+        ContinueOnError keeps a git-less build (CI container, source archive) green.
+    -->
     <Target
         Name="ConfigureGitHooks"
         BeforeTargets="Build"
-        Condition="Exists('$(MSBuildThisFileDirectory).git')"
+        Condition="Exists('$(MSBuildThisFileDirectory).githooks')"
     >
         <Exec
             Command="git config core.hooksPath .githooks"
