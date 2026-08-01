@@ -12,7 +12,9 @@
     Root of the repo to bootstrap. Must exist.
 
 .PARAMETER ProjectName
-    Solution/project prefix used to replace {{PROJECT_NAME}} (e.g. "Trakmark").
+    Solution/project prefix used to replace {{PROJECT_NAME}} (e.g. "Trakmark"). Must be a
+    valid .NET assembly/namespace prefix: letters, digits, underscores and dots, starting
+    with a letter or underscore.
 
 .PARAMETER IncludeDdd
     Also copy CLAUDE-domain-driven-design.md and import it from CLAUDE.md.
@@ -28,7 +30,20 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string] $TargetDir,
-    [Parameter(Mandatory = $true)][string] $ProjectName,
+
+    # The name becomes the assembly and namespace prefix (<Name>.Domain), the .slnx
+    # filename, and part of the SonarCloud project key, so it must be a valid .NET
+    # identifier path. Rejecting it here beats letting a typo, a space or a '$'
+    # propagate silently into every generated file and surface at first build.
+    [Parameter(Mandatory = $true)]
+    [ValidateScript({
+        if ($_ -match '^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$') {
+            $true
+        } else {
+            throw "ProjectName '$_' is not a valid .NET assembly/namespace prefix. Use letters, digits, underscores and dots, starting with a letter or underscore (e.g. 'Trakmark' or 'Contoso.Billing')."
+        }
+    })]
+    [string] $ProjectName,
     [switch] $IncludeDdd,
     [switch] $IncludePm
 )
