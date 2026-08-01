@@ -12,13 +12,17 @@
     Root of the repo to bootstrap. Must exist.
 
 .PARAMETER ProjectName
-    Solution/project prefix used to replace {{PROJECT_NAME}} (e.g. "Trakmark").
+    Solution/project prefix used to replace {{PROJECT_NAME}} (e.g. "Trakmark"). Must be a
+    valid .NET assembly/namespace prefix: letters, digits, underscores and dots, starting
+    with a letter or underscore.
 
 .PARAMETER IncludeDdd
     Also copy CLAUDE-domain-driven-design.md and import it from CLAUDE.md.
 
 .PARAMETER IncludePm
-    Also copy CLAUDE-product-manager.md and import it from CLAUDE.md.
+    Also copy CLAUDE-product-manager.md and import it from CLAUDE.md. Use this only when
+    PM review behavior should be always on; the copied review-spec skill is the on-demand
+    form of the same thing, so do not use both.
 
 .EXAMPLE
     .\Initialize-Project.ps1 -TargetDir C:\src\other\my-new-app -ProjectName MyNewApp -IncludeDdd
@@ -26,7 +30,20 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string] $TargetDir,
-    [Parameter(Mandatory = $true)][string] $ProjectName,
+
+    # The name becomes the assembly and namespace prefix (<Name>.Domain), the .slnx
+    # filename, and part of the SonarCloud project key, so it must be a valid .NET
+    # identifier path. Rejecting it here beats letting a typo, a space or a '$'
+    # propagate silently into every generated file and surface at first build.
+    [Parameter(Mandatory = $true)]
+    [ValidateScript({
+        if ($_ -match '^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$') {
+            $true
+        } else {
+            throw "ProjectName '$_' is not a valid .NET assembly/namespace prefix. Use letters, digits, underscores and dots, starting with a letter or underscore (e.g. 'Trakmark' or 'Contoso.Billing')."
+        }
+    })]
+    [string] $ProjectName,
     [switch] $IncludeDdd,
     [switch] $IncludePm
 )
@@ -55,7 +72,19 @@ function Copy-IfAbsent {
     if (-not (Test-Path $destDirName)) {
         New-Item -ItemType Directory -Path $destDirName -Force | Out-Null
     }
-    Copy-Item $Source $Destination
+
+    # Starter files may carry the {{PROJECT_NAME}} token (CI workflows reference
+    # "<name>.slnx"). Substitute it in place; files without the token are copied
+    # byte-for-byte so hook scripts keep their LF endings untouched.
+    $content = Get-Content $Source -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+    if ($content -and $content.Contains("{{PROJECT_NAME}}")) {
+        # String.Replace, not -replace: the latter treats the replacement as a regex
+        # substitution string, so a name containing $1, $& or ${x} would be rewritten.
+        $content = $content.Replace("{{PROJECT_NAME}}", $ProjectName)
+        [System.IO.File]::WriteAllText($Destination, $content, (New-Object System.Text.UTF8Encoding($false)))
+    } else {
+        Copy-Item $Source $Destination
+    }
     $script:copied += $Destination
 }
 
@@ -71,7 +100,7 @@ if (Test-Path $baselineDest) {
     $skipped += $baselineDest
 } else {
     $baseline = Get-Content (Join-Path $templateRoot "CLAUDE-baseline-dotnet.md") -Raw
-    $baseline = $baseline -replace "\{\{PROJECT_NAME\}\}", $ProjectName
+    $baseline = $baseline.Replace("{{PROJECT_NAME}}", $ProjectName)
     [System.IO.File]::WriteAllText($baselineDest, $baseline, (New-Object System.Text.UTF8Encoding($false)))
     $copied += $baselineDest
 }

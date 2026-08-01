@@ -54,9 +54,21 @@ New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
 Write-Host "Running: dotnet test $SolutionPath" -ForegroundColor Cyan
 Write-Host "Output:  $OutputDir" -ForegroundColor Cyan
 
+# coverlet.runsettings excludes source-generated *.g.cs (e.g. [LoggerMessage]
+# output) so generator boilerplate does not dilute the authored-code number.
+# Optional: a repo without the file still collects coverage, just unfiltered.
+$runSettings = Join-Path $repoRoot "coverlet.runsettings"
+$settingsArgs = @()
+if (Test-Path $runSettings) {
+    $settingsArgs = @("--settings", $runSettings)
+} else {
+    Write-Host "No coverlet.runsettings at repo root; generated files are included." -ForegroundColor Yellow
+}
+
 dotnet test $SolutionPath `
     --collect:"XPlat Code Coverage" `
     --results-directory $OutputDir `
+    @settingsArgs `
     -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=cobertura `
     -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Include="[*]*" `
     -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Exclude="[*.Tests]*,[*.Test]*,[*Tests]*,[*Test]*,[*.Specs]*,[*.Testing]*" `

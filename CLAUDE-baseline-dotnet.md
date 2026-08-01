@@ -21,25 +21,48 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
 - Never use em dashes or smart quotes inside PowerShell 5.1 string literals -- 5.1 reads
   UTF-8-without-BOM as Windows-1252, so they corrupt and break parsing. This is a hard
   rule, not a style preference.
+- In any parameterized PowerShell script, `param()` must be the **very first statement** --
+  a comment-based help block may precede it, but no executable statement may.
 
 ## Stack defaults
 
 - Target **net10.0**; use the latest C# features where they improve clarity. SDK version
   pinned in `global.json` (`rollForward: latestFeature`).
-- Database: **SQL Server**, run locally in **Podman/Docker**.
-- Tests: **xUnit v3** + **NSubstitute**. Integration and end-to-end tests exercise real
-  dependencies via **Testcontainers** -- never in-memory database fakes.
+- Database: each repo names its own store in its `CLAUDE.md`. The default is **SQL Server**
+  run locally in **Podman/Docker**, exercised in tests via **Testcontainers**. An embedded
+  store (SQLite, LiteDB) is a legitimate choice for a single-user or xcopy-deployed app --
+  state the choice and the reason in the repo's `CLAUDE.md` rather than treating it as a
+  deviation.
+- Tests: **xUnit v3** + **NSubstitute**. Integration and end-to-end tests exercise the real
+  store -- a container for a server database, the real file for an embedded one -- **never
+  in-memory database fakes** (`UseInMemoryDatabase` and friends), which have different
+  semantics from the thing they stand in for.
 - **Central Package Management:** all package versions live in `Directory.Packages.props`;
   `.csproj` files reference packages without a version.
 - `Directory.Build.props`: `Nullable` + `ImplicitUsings` enabled, `TreatWarningsAsErrors=true`
   (`CodeAnalysisTreatWarningsAsErrors=false` so `CA*` findings warn without failing the build),
   SonarAnalyzer.CSharp everywhere, test packages auto-injected into projects named `*Tests`.
-- **Formatting is owned by CSharpier** (local tool in `dotnet-tools.json`; use the
+- **Formatting is owned by CSharpier** (local tool in `.config/dotnet-tools.json`, the
+  location `dotnet tool restore` discovers by default; use the
   `format`/`check` subcommands). Do not hand-format; the pre-commit hook enforces it.
 - Version-controlled git hooks in `.githooks/`, activated via `core.hooksPath` (a
   best-effort build target sets it; fallback: `git config core.hooksPath .githooks`).
 - `nuget.config`: single source (`nuget.org`) with package source mapping -- do not add a
   second feed without a matching `packageSourceMapping` entry.
+- **Never build or restore with `-p:NuGetAudit=false`** to get past an `NU1902`/`NU1903`
+  advisory -- that silences the check for the entire build, not just the flagged package,
+  and the advisory does not self-resolve. Fix it instead: bump the vulnerable package, or,
+  when it is transitive, pin the patched version directly in `Directory.Packages.props`
+  plus a matching `PackageReference` in the affected project. Only when no patched version
+  has shipped, suppress that one advisory with
+  `<NuGetAuditSuppress Include="https://github.com/advisories/GHSA-..." />` in
+  `Directory.Build.props`, with a comment saying why and what would let it be removed.
+  `dotnet build` with no extra flags stays clean.
+- Coverage uses the coverlet collector that ships with the test SDK, with
+  `coverlet.runsettings` at the repo root (`--settings coverlet.runsettings`). It excludes
+  source-generated `*.g.cs` so `[LoggerMessage]` output does not dilute the authored-code
+  number; the exclusion is by file, not by attribute, because async state machines are
+  `[CompilerGenerated]` and would otherwise be dropped.
 - Line endings: LF everywhere except `.sln/.slnx/.ps1/.bat/.cmd` (CRLF), governed by
   `.gitattributes` and mirrored in `.editorconfig`; keep the two aligned.
 
@@ -52,7 +75,8 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
 ## Code conventions
 
 - One type per file -- never define multiple top-level types in one `.cs` file. File name
-  matches the type name. Namespace matches folder structure (IDE0130).
+  matches the type name. Namespace matches folder structure (IDE0130), declared
+  **file-scoped** (`namespace Foo.Bar;`), not block-scoped.
 - **Default accessibility: `internal sealed`** unless a `public` surface is genuinely
   required (library entry point, or a type a framework must discover, such as xUnit test
   classes). Abstract/base classes stay `internal` (they can't be `sealed`). Interfaces are
@@ -83,9 +107,20 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
   a range/null check, and structural equality is semantically correct.
 - When `Equals` uses a specific `StringComparison`, `GetHashCode` must use the same
   comparer -- mismatched comparers silently break dictionary lookups.
+- **Always pass an explicit `StringComparison`** to `Contains`/`IndexOf`/`StartsWith`/
+  `EndsWith`/`Compare`/`Equals`/`Replace` (CA1307/CA1309). Use `Ordinal` or
+  `OrdinalIgnoreCase` for identifiers, keys, and protocol values (logins, owner/repo names,
+  type names); reserve the `CurrentCulture` variants for user-facing text genuinely meant
+  to compare per locale. Like the comparer-matching rule above, an implicit culture-aware
+  comparison is a latent bug on a non-`en-US` host, not just an analyzer nag.
 - Prefer C# pattern matching over boolean chains: `x is val1 or val2`, relational patterns,
   property patterns. Always use braces for control statements. Never negate the condition
   of an `if` that has an `else` -- put the positive case first (S1940).
+- When the project uses EF Core, **default reads to `AsNoTracking`**, preferably with a
+  `Select` projection of only the needed columns, so nothing read-only lands in the change
+  tracker. Track only when the loaded entity will be modified and saved. `FindAsync` always
+  tracks and cannot be made no-tracking, so a read-only lookup is
+  `Where(...).Select(...).FirstOrDefaultAsync()`, not `FindAsync`.
 - Never use `!` (null-forgiving) on reflection results; use
   `?? throw new InvalidOperationException(...)`. Use `null!` (not `default!`) to suppress
   nullable warnings on uninitialized required properties.
@@ -184,8 +219,27 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
 - AI-assisted commits carry a `Co-Authored-By: Claude <model name> <noreply@anthropic.com>`
   trailer naming the model actually in use -- never hardcode a model name in docs or
   templates.
+- **After finishing a batch of work (e.g. an OpenSpec `tasks.md` batch), stop and wait for
+  explicit approval before committing.** Green tests are not approval. This does not apply
+  when the user's own message for that turn asks for a commit ("commit and do X") -- that
+  request is itself the approval.
 - PR descriptions: **under 200 words** -- what changed, why, and a short test/verification
   note. No filler phrases ("this PR...", "in this change...").
+- **Always squash merge**: `gh pr merge <n> --squash`, never a merge commit or rebase, even
+  when the repo allows all three. `main` stays one commit per PR, so its history reads as a
+  list of shipped changes and any single entry can be reverted whole.
+- Pass the squash subject explicitly (`--subject`) rather than accepting whatever GitHub
+  composes from the branch's commits: the PR's conventional-commit title with the number
+  appended, e.g. `feat(web): add review queue UI (#22)`. The body says what shipped and
+  why, and carries the `Co-Authored-By` trailer.
+- A squash-merged branch reads as **unmerged** to `git branch --merged`, because its
+  commits never land on `main`. Before deleting one, confirm the content actually shipped
+  with `git diff --stat main <branch>` (empty output). Do not trust `-d` to refuse: it will
+  refuse a perfectly merged branch here, and `-D` alone proves nothing.
+- When the repo uses OpenSpec, **archive a change in the same PR that ships it** --
+  `openspec archive <name> -y` before merge, never deferred to a follow-up PR. The
+  `openspec-archive-check` workflow fails any PR that leaves a fully-checked `tasks.md`
+  unarchived. A change with open tasks, or no `tasks.md` yet, is exempt while in progress.
 
 ## Optional modules
 
