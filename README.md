@@ -13,10 +13,10 @@ others).
 | `CLAUDE-domain-driven-design.md` | Optional module: domain modeling principles. |
 | `CLAUDE-product-manager.md` | Optional module: senior-PM spec review behavior. |
 | `openspec-idea-template.md` | Template for OpenSpec idea docs. |
-| `starter/` | Files copied into a new repo: `Directory.Build.props`, `Directory.Packages.props`, `global.json`, `nuget.config`, `coverlet.runsettings`, `.config/dotnet-tools.json`, `.editorconfig`, `.gitattributes`, `.pr_agent.toml`, `.githooks/` (Conventional Commits + CSharpier hooks), `.github/` (CI below), and `.claude/` (skills + commands below). |
+| `starter/` | Files copied into a new repo: `Directory.Build.props`, `Directory.Packages.props`, `global.json`, `nuget.config`, `coverlet.runsettings`, `.config/dotnet-tools.json`, `.editorconfig`, `.gitattributes`, `.pr_agent.toml`, `.githooks/` (Conventional Commits, CSharpier, and workflow/shell lint hooks), `.github/` (CI below), and `.claude/` (skills + commands below). |
 | `starter/.claude/skills/` | `openspec-*` suite (7), `triage-bot-comments`, `coverage-report`, `verify-pr-checklist`, `review-spec`. |
 | `starter/.claude/commands/opsx/` | Short-form OpenSpec slash commands. |
-| `starter/.github/workflows/` | `ci.yaml` (build, test, SonarCloud quality gate; skips docs-only PRs) and `openspec-archive-check.yml` (fails a PR that leaves a completed OpenSpec change unarchived). |
+| `starter/.github/workflows/` | `ci.yaml` (build, test, SonarCloud quality gate, actionlint/ShellCheck workflow lint; skips docs-only PRs) and `openspec-archive-check.yml` (fails a PR that leaves a completed OpenSpec change unarchived). |
 | `Initialize-Project.ps1` | Bootstrap script (Windows PowerShell 5.1 compatible). |
 
 ## Bootstrapping a new project
@@ -37,8 +37,14 @@ The script:
    `CLAUDE.md` that imports it via `@CLAUDE-baseline.md`, with TODO stubs for
    project-specific content.
 3. Optionally copies the DDD / PM modules and imports them too.
-4. Sets `git config core.hooksPath .githooks` so the Conventional Commits and CSharpier
-   hooks fire.
+4. Sets `git config core.hooksPath .githooks` so the Conventional Commits, CSharpier, and
+   lint hooks fire.
+
+The hooks and the `workflow-lint` CI job need
+[actionlint](https://github.com/rhysd/actionlint/releases) and
+[ShellCheck](https://github.com/koalaman/shellcheck/releases) on `PATH` -- both are single
+binaries. Committing a workflow or shell script without them fails rather than silently
+skipping the lint, so document them in the new repo's README as required tooling.
 
 After bootstrapping, `ci.yaml` still needs `SONAR_TOKEN` in repository secrets and a
 SonarCloud project whose key matches `SONAR_PROJECT_KEY` -- or delete the
