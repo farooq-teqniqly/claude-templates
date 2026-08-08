@@ -47,6 +47,17 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
   `format`/`check` subcommands). Do not hand-format; the pre-commit hook enforces it.
 - Version-controlled git hooks in `.githooks/`, activated via `core.hooksPath` (a
   best-effort build target sets it; fallback: `git config core.hooksPath .githooks`).
+- **GitHub Actions workflows and shell scripts are linted, and the linters are required
+  tooling** -- [actionlint](https://github.com/rhysd/actionlint/releases) and
+  [ShellCheck](https://github.com/koalaman/shellcheck/releases), both single binaries,
+  unpacked anywhere on `PATH`. The `workflow-lint` CI job and the pre-commit hook both run
+  them; the hook fails the commit when a staged workflow or shell file has no linter
+  available, rather than skipping the check and deferring the failure to CI. Install them
+  in a repo's README under "Required tooling". actionlint lints the `run:` blocks inside
+  workflows **only when ShellCheck is also installed**, and says nothing when it is not --
+  which is why neither is optional and the CI job asserts `shellcheck --version` before
+  linting. Note when writing hooks: a shell comment whose first word is `shellcheck`
+  parses as a lint directive and errors.
 - `nuget.config`: single source (`nuget.org`) with package source mapping -- do not add a
   second feed without a matching `packageSourceMapping` entry.
 - **Never build or restore with `-p:NuGetAudit=false`** to get past an `NU1902`/`NU1903`
