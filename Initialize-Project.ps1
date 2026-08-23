@@ -24,6 +24,10 @@
     PM review behavior should be always on; the copied review-spec skill is the on-demand
     form of the same thing, so do not use both.
 
+.PARAMETER IncludeBlazorUi
+    Also copy CLAUDE-blazor-ui.md and import it from CLAUDE.md. Implies -IncludeDdd: the
+    module cross-references it for the outcome types editable-row actions call into.
+
 .EXAMPLE
     .\Initialize-Project.ps1 -TargetDir C:\src\other\my-new-app -ProjectName MyNewApp -IncludeDdd
 #>
@@ -45,11 +49,16 @@ param(
     })]
     [string] $ProjectName,
     [switch] $IncludeDdd,
-    [switch] $IncludePm
+    [switch] $IncludePm,
+    [switch] $IncludeBlazorUi
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+if ($IncludeBlazorUi) {
+    $IncludeDdd = $true
+}
 
 if (-not (Test-Path $TargetDir -PathType Container)) {
     Write-Error "Target directory not found: $TargetDir"
@@ -112,6 +121,9 @@ if ($IncludeDdd) {
 if ($IncludePm) {
     Copy-IfAbsent -Source (Join-Path $templateRoot "CLAUDE-product-manager.md") -Destination (Join-Path $TargetDir "CLAUDE-product-manager.md")
 }
+if ($IncludeBlazorUi) {
+    Copy-IfAbsent -Source (Join-Path $templateRoot "CLAUDE-blazor-ui.md") -Destination (Join-Path $TargetDir "CLAUDE-blazor-ui.md")
+}
 
 # 4. CLAUDE.md that imports the baseline (and modules), plus a project section stub.
 $claudeMd = Join-Path $TargetDir "CLAUDE.md"
@@ -128,6 +140,7 @@ if (Test-Path $claudeMd) {
     )
     if ($IncludeDdd) { $lines += "@CLAUDE-domain-driven-design.md" }
     if ($IncludePm) { $lines += "@CLAUDE-product-manager.md" }
+    if ($IncludeBlazorUi) { $lines += "@CLAUDE-blazor-ui.md" }
     $lines += @(
         "",
         "## What this is",
