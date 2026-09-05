@@ -58,9 +58,13 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
   (e.g. a mocked call keyed to an exact argument value that a change elsewhere no
   longer supplies), otherwise caught only by CI after a full review-loop round trip.
   Exception: a push whose commits touch nothing under `src/`, `tests/`, `.githooks/`,
-  or a `.csproj`/`.props`/`.targets`/`.sln`/`.slnx` file (docs, OpenSpec artifacts,
-  README, etc.) skips the test run and prints why instead of paying the full suite's
-  cost for a diff that cannot break a test.
+  a `.csproj`/`.props`/`.targets`/`.sln`/`.slnx` file, or the root `global.json`/
+  `nuget.config`/`.editorconfig` (docs, OpenSpec artifacts, README, etc.) skips the test
+  run and prints why instead of paying the full suite's cost for a diff that cannot
+  break a test -- `global.json`/`nuget.config`/`.editorconfig` are treated as code for
+  this check since they drive SDK selection, package restore, and (with
+  `TreatWarningsAsErrors=true`) analyzer severities for `dotnet test`, not because they
+  live under `src/`.
 - **GitHub Actions workflows and shell scripts are linted, and the linters are required
   tooling** -- [actionlint](https://github.com/rhysd/actionlint/releases) and
   [ShellCheck](https://github.com/koalaman/shellcheck/releases), both single binaries,
