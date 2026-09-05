@@ -57,6 +57,10 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
   project's tests -- a fix scoped to one project can silently break a test elsewhere
   (e.g. a mocked call keyed to an exact argument value that a change elsewhere no
   longer supplies), otherwise caught only by CI after a full review-loop round trip.
+  Exception: a push whose commits touch nothing under `src/`, `tests/`, `.githooks/`,
+  or a `.csproj`/`.props`/`.targets`/`.sln`/`.slnx` file (docs, OpenSpec artifacts,
+  README, etc.) skips the test run and prints why instead of paying the full suite's
+  cost for a diff that cannot break a test.
 - **GitHub Actions workflows and shell scripts are linted, and the linters are required
   tooling** -- [actionlint](https://github.com/rhysd/actionlint/releases) and
   [ShellCheck](https://github.com/koalaman/shellcheck/releases), both single binaries,
