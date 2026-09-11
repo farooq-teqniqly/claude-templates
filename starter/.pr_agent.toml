@@ -21,7 +21,11 @@ Respect these deliberate baseline conventions and do not flag them as defects:
 - *.Logging.cs partial void Log... methods are [LoggerMessage] source-generated;
   the generator supplies the bodies, so they are not unimplemented partials.
 - Classes and structs use explicit constructors with _field backing fields, not
-  primary constructors (IDE0290 is off). Do not suggest converting them.
+  primary constructors (IDE0290 is off). Do not suggest converting them. Exception:
+  when a constructor parameter's only destination is a public mutable auto-property
+  with no additional accessor logic (a working-value view-model, e.g. an editable-row
+  type like `Name { get; set; }` seeded from the constructor), assigning directly to
+  the property is correct -- do not flag it for missing a `_field` backing field.
 - EF Core-generated migration classes under Migrations/ (including the model
   snapshot) are public partial by generator design; regeneration reverts
   hand-edits, so do not flag their public surface or suggest sealing them.
