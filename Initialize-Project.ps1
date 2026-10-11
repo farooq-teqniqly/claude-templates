@@ -6,7 +6,7 @@
     Copies the starter files (build props, hooks, .editorconfig, .claude skills and
     commands) and the baseline CLAUDE conventions into a target repo, replacing the
     {{PROJECT_NAME}} placeholder. Existing files in the target are never overwritten;
-    they are reported and skipped. Optionally composes the DDD and PM modules.
+    they are reported and skipped. Optionally composes the DDD and Blazor UI modules.
 
 .PARAMETER TargetDir
     Root of the repo to bootstrap. Must exist.

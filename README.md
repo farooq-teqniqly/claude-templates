@@ -35,7 +35,7 @@ The script:
 2. Writes `CLAUDE-baseline.md` (the baseline with `{{PROJECT_NAME}}` replaced) and a
    `CLAUDE.md` that imports it via `@CLAUDE-baseline.md`, with TODO stubs for
    project-specific content.
-3. Optionally copies the DDD / PM / Blazor UI modules and imports them too
+3. Optionally copies the DDD / Blazor UI modules and imports them too
    (`-IncludeBlazorUi` implies `-IncludeDdd`).
 4. Sets `git config core.hooksPath .githooks` so the Conventional Commits, CSharpier,
    lint, and full-suite pre-push hooks fire.
