@@ -1,0 +1,10 @@
+version: 2
+updates:
+  # Dependabot only scans .github/workflows under the given directory, so point it
+  # at the starter template, which holds this repo's only workflows.
+  - package-ecosystem: github-actions
+    directory: /starter
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(starter)"
