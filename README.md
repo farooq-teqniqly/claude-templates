@@ -38,7 +38,11 @@ The script:
    `CLAUDE.md` that imports it via `@CLAUDE-baseline.md`, with TODO stubs for
    project-specific content.
 3. Optionally copies the DDD / PM / Blazor UI modules and imports them too
-   (`-IncludeBlazorUi` implies `-IncludeDdd`).
+   (`-IncludeBlazorUi` implies `-IncludeDdd`). `-IncludeBlazorUi` also inserts
+   `PackageVersion` entries for `bunit` (2.9.0) and `Microsoft.AspNetCore.Components.Web`,
+   `...WebAssembly` and `...WebAssembly.DevServer` (10.0.10) into the target's
+   `Directory.Packages.props` (each skipped if already pinned, and applied even when the
+   file already existed).
 4. Sets `git config core.hooksPath .githooks` so the Conventional Commits, CSharpier,
    lint, and full-suite pre-push hooks fire.
 

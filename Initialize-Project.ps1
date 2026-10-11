@@ -25,7 +25,9 @@
 
 .PARAMETER IncludeBlazorUi
     Also copy CLAUDE-blazor-ui.md and import it from CLAUDE.md. Implies -IncludeDdd: the
-    module cross-references it for the outcome types editable-row actions call into.
+    module cross-references it for the outcome types editable-row actions call into. Also
+    ensures the target's Directory.Packages.props pins bunit and the Blazor component
+    packages (added if missing, even when the file already existed).
 
 .EXAMPLE
     .\Initialize-Project.ps1 -TargetDir C:\src\other\my-new-app -ProjectName MyNewApp -IncludeDdd
@@ -96,6 +98,33 @@ function Copy-IfAbsent {
     $script:copied += $Destination
 }
 
+# Opt-in modules need extra package pins. Directory.Packages.props is copied verbatim and
+# never overwritten, so conditional entries are inserted into the target's copy instead:
+# idempotent, and it also works when the file pre-existed. Reuse this for other flags.
+function Add-PackageVersion {
+    param([string] $PackageId, [string] $Version)
+    $propsPath = Join-Path $TargetDir "Directory.Packages.props"
+    if (-not (Test-Path $propsPath)) {
+        $script:skipped += "$propsPath (add <PackageVersion Include=`"$PackageId`" Version=`"$Version`" /> manually)"
+        return
+    }
+    $text = [System.IO.File]::ReadAllText($propsPath)
+    if ($text -match "<PackageVersion\s+Include=`"$([regex]::Escape($PackageId))`"") {
+        return
+    }
+    $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $entry = "        <PackageVersion Include=`"$PackageId`" Version=`"$Version`" />"
+    $closeIndex = $text.LastIndexOf("</ItemGroup>")
+    if ($closeIndex -lt 0) {
+        $script:skipped += "$propsPath (no <ItemGroup>; add <PackageVersion Include=`"$PackageId`" Version=`"$Version`" /> manually)"
+        return
+    }
+    $lineStart = $text.LastIndexOf("`n", $closeIndex) + 1
+    $text = $text.Insert($lineStart, $entry + $eol)
+    [System.IO.File]::WriteAllText($propsPath, $text, (New-Object System.Text.UTF8Encoding($false)))
+    $script:copied += "$propsPath (added $PackageId $Version)"
+}
+
 # 1. Starter files (build props, hooks, editorconfig, .claude payload).
 Get-ChildItem -Path $starter -Recurse -File -Force | ForEach-Object {
     $relative = $_.FullName.Substring($starter.Length).TrimStart("\")
@@ -122,6 +151,15 @@ if ($IncludePm) {
 }
 if ($IncludeBlazorUi) {
     Copy-IfAbsent -Source (Join-Path $templateRoot "CLAUDE-blazor-ui.md") -Destination (Join-Path $TargetDir "CLAUDE-blazor-ui.md")
+    $blazorPackages = [ordered]@{
+        "bunit" = "2.9.0"
+        "Microsoft.AspNetCore.Components.Web" = "10.0.10"
+        "Microsoft.AspNetCore.Components.WebAssembly" = "10.0.10"
+        "Microsoft.AspNetCore.Components.WebAssembly.DevServer" = "10.0.10"
+    }
+    foreach ($id in $blazorPackages.Keys) {
+        Add-PackageVersion -PackageId $id -Version $blazorPackages[$id]
+    }
 }
 
 # 4. CLAUDE.md that imports the baseline (and modules), plus a project section stub.
