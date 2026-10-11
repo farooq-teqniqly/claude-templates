@@ -104,39 +104,124 @@ function Copy-IfAbsent {
 function Add-PackageVersion {
     param([string] $PackageId, [string] $Version)
     $propsPath = Join-Path $TargetDir "Directory.Packages.props"
+    $manual = "add <PackageVersion Include=`"$PackageId`" Version=`"$Version`" /> manually"
     if (-not (Test-Path $propsPath)) {
-        $script:skipped += "$propsPath (add <PackageVersion Include=`"$PackageId`" Version=`"$Version`" /> manually)"
+        $script:skipped += "$propsPath ($manual)"
         return
     }
-    $bytes = [System.IO.File]::ReadAllBytes($propsPath)
-    $hasBom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
-    $text = [System.IO.File]::ReadAllText($propsPath)
-    # Ignore commented-out entries; tolerate any attribute order, quote style and line wrapping.
-    $live = [regex]::Replace($text, "<!--.*?-->", "", [System.Text.RegularExpressions.RegexOptions]::Singleline)
-    $idPattern = "<PackageVersion\b[^>]*\b(?:Include|Update)\s*=\s*[`"']$([regex]::Escape($PackageId))[`"']"
-    if ($live -match $idPattern) {
+    # StreamReader detects UTF-8/UTF-16/UTF-32 BOMs; writing back with the detected encoding
+    # keeps the bytes consistent with any encoding= in the XML declaration.
+    $reader = New-Object System.IO.StreamReader($propsPath, (New-Object System.Text.UTF8Encoding($false)), $true)
+    try {
+        $text = $reader.ReadToEnd()
+        $encoding = $reader.CurrentEncoding
+    } finally {
+        $reader.Dispose()
+    }
+
+    # Walk the XML (not the raw text) so comments, attribute order/quoting and conditional
+    # groups are handled by the parser. Only direct, unconditional <ItemGroup> children of
+    # <Project> count as effective; <PackageVersion Update=...> alone never declares a pin.
+    $settings = New-Object System.Xml.XmlReaderSettings
+    $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
+    $settings.XmlResolver = $null
+    $lineOffsets = @(0)
+    for ($i = 0; $i -lt $text.Length; $i++) {
+        if ($text[$i] -eq "`n") { $lineOffsets += ($i + 1) }
+    }
+    $existing = $null
+    $groupCloses = @()   # start index of </ItemGroup> for each unconditional top-level group
+    $projectClose = -1
+    try {
+        $xr = [System.Xml.XmlReader]::Create((New-Object System.IO.StringReader($text)), $settings)
+        try {
+            $lineInfo = [System.Xml.IXmlLineInfo]$xr
+            $depth = 0
+            $inGroup = $false
+            while ($xr.Read()) {
+                if ($xr.NodeType -eq [System.Xml.XmlNodeType]::Element) {
+                    if ($xr.Depth -eq 1 -and $xr.LocalName -eq "ItemGroup") {
+                        $inGroup = -not $xr.HasAttributes -or -not $xr.GetAttribute("Condition")
+                    } elseif ($xr.Depth -eq 1) {
+                        $inGroup = $false
+                    } elseif ($xr.Depth -eq 2 -and $inGroup -and $xr.LocalName -eq "PackageVersion" -and
+                              $xr.GetAttribute("Include") -eq $PackageId -and -not $xr.GetAttribute("Condition")) {
+                        $existing = $xr.GetAttribute("Version")
+                        if ($null -eq $existing) { $existing = "" }
+                    }
+                    if ($xr.IsEmptyElement -and $xr.Depth -eq 1) { $inGroup = $false }
+                } elseif ($xr.NodeType -eq [System.Xml.XmlNodeType]::EndElement) {
+                    $at = $lineOffsets[$lineInfo.LineNumber - 1] + $lineInfo.LinePosition - 3
+                    if ($xr.Depth -eq 1 -and $xr.LocalName -eq "ItemGroup" -and $inGroup) {
+                        $groupCloses += $at
+                        $inGroup = $false
+                    } elseif ($xr.Depth -eq 0 -and $xr.LocalName -eq "Project") {
+                        $projectClose = $at
+                    }
+                }
+            }
+        } finally {
+            $xr.Dispose()
+        }
+    } catch {
+        $script:skipped += "$propsPath (not parseable as XML: $($_.Exception.Message); $manual)"
         return
     }
+
+    if ($null -ne $existing) {
+        if ($existing -ne "" -and $existing -ne $Version) {
+            $script:skipped += "$propsPath ($PackageId already pinned at $existing, left as is; -IncludeBlazorUi expects $Version)"
+        }
+        return
+    }
+
     $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
-    $closeIndex = $text.LastIndexOf("</ItemGroup>")
-    $lineStart = if ($closeIndex -ge 0) { $text.LastIndexOf("`n", $closeIndex) + 1 } else { -1 }
-    # Insert only when the closing tag sits on its own line; a one-line <ItemGroup></ItemGroup>
-    # (or no group at all) is left for a human rather than risking invalid XML.
-    if ($closeIndex -lt 0 -or $text.Substring($lineStart, $closeIndex - $lineStart).Trim().Length -gt 0) {
-        $script:skipped += "$propsPath (no insertable <ItemGroup>; add <PackageVersion Include=`"$PackageId`" Version=`"$Version`" /> manually)"
+    # A closing tag is insertable only when it sits alone on its line; anything else (inline
+    # groups, compact files) is left for a human rather than risking invalid XML.
+    function Get-LineStart([string] $t, [int] $index) { $t.LastIndexOf("`n", [Math]::Max($index - 1, 0)) + 1 }
+    function Test-OwnLine([string] $t, [int] $index) {
+        $s = Get-LineStart $t $index
+        ($index -ge 0) -and ($index -lt $t.Length) -and $t.Substring($index).StartsWith("<") -and
+            ($t.Substring($s, $index - $s).Trim().Length -eq 0)
+    }
+    $groupIndex = -1
+    for ($g = $groupCloses.Count - 1; $g -ge 0; $g--) {
+        if (Test-OwnLine $text $groupCloses[$g]) { $groupIndex = $groupCloses[$g]; break }
+    }
+    $newGroup = $false
+    if ($groupIndex -ge 0) {
+        $ls = Get-LineStart $text $groupIndex
+        $closeIndent = $text.Substring($ls, $groupIndex - $ls)
+        # Group sits one level under <Project>, so its own indent is the file's indent unit.
+        $unit = if ($closeIndent.Length -gt 0) { $closeIndent } else { "    " }
+        $indent = $closeIndent + $unit
+        $insertAt = $ls
+    } elseif ($projectClose -ge 0 -and (Test-OwnLine $text $projectClose)) {
+        # No usable unconditional group: add a dedicated one so the pin is always effective.
+        $ls = Get-LineStart $text $projectClose
+        $unit = "    "
+        $groupIndent = $text.Substring($ls, $projectClose - $ls) + $unit
+        $indent = $groupIndent + $unit
+        $insertAt = $ls
+        $newGroup = $true
+    } else {
+        $script:skipped += "$propsPath (no insertable unconditional <ItemGroup>; $manual)"
         return
     }
-    $indent = $text.Substring($lineStart, $closeIndex - $lineStart) + "    "
     $single = "$indent<PackageVersion Include=`"$PackageId`" Version=`"$Version`" />"
     # CSharpier wraps XML elements wider than 100 columns; emit the wrapped form so a
     # freshly bootstrapped repo passes `csharpier check` without a reformat.
     $entry = if ($single.Length -le 100) {
         $single
     } else {
-        @("$indent<PackageVersion", "$indent    Include=`"$PackageId`"", "$indent    Version=`"$Version`"", "$indent/>") -join $eol
+        $inner = "$indent$unit"
+        @("$indent<PackageVersion", "${inner}Include=`"$PackageId`"", "${inner}Version=`"$Version`"", "$indent/>") -join $eol
     }
-    $text = $text.Insert($lineStart, $entry + $eol)
-    [System.IO.File]::WriteAllText($propsPath, $text, (New-Object System.Text.UTF8Encoding($hasBom)))
+    if ($newGroup) {
+        $entry = "$groupIndent<ItemGroup>$eol$entry$eol$groupIndent</ItemGroup>"
+    }
+    $text = $text.Insert($insertAt, $entry + $eol)
+    [System.IO.File]::WriteAllText($propsPath, $text, $encoding)
     $script:copied += "$propsPath (added $PackageId $Version)"
 }
 
