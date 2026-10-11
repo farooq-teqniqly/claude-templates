@@ -28,7 +28,8 @@ consuming repo's `CLAUDE.md`.
 
 - Use `NavLink`, never a plain `<a href="">`, for in-app navigation. An empty or
   mistyped `href` on a plain anchor resolves to the current document instead of routing
-  -- `NavLink` fails to compile without one.
+  -- `NavLink` makes the destination explicit and highlights the active route. It does not
+  enforce `href` at compile time (see "Component accessibility and required parameters" below).
 - Every interactive control needs an accessible name: visible text, `title`, or a
   `visually-hidden` label -- never an icon alone.
 
