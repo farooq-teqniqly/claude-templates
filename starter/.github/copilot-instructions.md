@@ -41,4 +41,5 @@ Respect these deliberate baseline conventions and do not flag them as defects:
   repeating it; a conflict only arises between contradictory modifiers (e.g.
   `sealed` vs `abstract`). Do not flag a `sealed partial class` code-behind file
   as a conflict on that basis alone -- contradictory modifiers are still worth
-  flagging.
+  flagging. Reason: reviewers repeatedly reported this valid Razor pattern as a
+  conflict (decided in #16).
