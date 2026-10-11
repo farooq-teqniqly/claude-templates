@@ -17,7 +17,7 @@ others).
 | `starter/` | Files copied into a new repo: `Directory.Build.props`, `Directory.Packages.props`, `global.json`, `nuget.config`, `coverlet.runsettings`, `.config/dotnet-tools.json`, `.editorconfig`, `.gitattributes`, `.pr_agent.toml`, `.githooks/` (Conventional Commits, CSharpier, workflow/shell lint, and full-suite pre-push hooks), `.github/` (CI below), and `.claude/` (skills + commands below). |
 | `starter/.claude/skills/` | `openspec-*` suite (7), `triage-bot-comments`, `coverage-report`, `verify-pr-checklist`, `review-spec`. |
 | `starter/.claude/commands/opsx/` | Short-form OpenSpec slash commands. |
-| `starter/.github/workflows/` | `ci.yaml` (build, test, SonarCloud quality gate, actionlint/ShellCheck workflow lint; skips docs-only PRs) and `openspec-archive-check.yml` (fails a PR that leaves a completed OpenSpec change unarchived). |
+| `starter/.github/workflows/` | `ci.yaml` (build, test, SonarCloud quality gate, actionlint/ShellCheck workflow lint; skips docs-only PRs via a path allowlist, with a `verify-path-allowlists-sync` job guarding the two copies of that list) and `openspec-archive-check.yml` (fails a PR that leaves a completed OpenSpec change unarchived). |
 | `Initialize-Project.ps1` | Bootstrap script (Windows PowerShell 5.1 compatible). |
 
 ## Bootstrapping a new project
