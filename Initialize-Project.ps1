@@ -124,7 +124,10 @@ function Add-PackageVersion {
     for ($i = 0; $i -lt $text.Length; $i++) {
         if ($text[$i] -eq "`n") { $lineOffsets += ($i + 1) }
     }
-    $existing = $null
+    $existing = $null       # Version of the effective (unconditional) declaration; "" = none given
+    $conditionalHit = $false # a declaration exists but only under a Condition
+    $matchOpen = $false
+    $inVersion = $false
     $groupCloses = @()   # start index of </ItemGroup> for each unconditional top-level group
     $projectClose = -1
     try {
@@ -137,15 +140,28 @@ function Add-PackageVersion {
                 if ($xr.NodeType -eq [System.Xml.XmlNodeType]::Element) {
                     if ($xr.Depth -eq 1 -and $xr.LocalName -eq "ItemGroup") {
                         $inGroup = -not $xr.HasAttributes -or -not $xr.GetAttribute("Condition")
+                        $groupConditional = -not $inGroup
                     } elseif ($xr.Depth -eq 1) {
                         $inGroup = $false
-                    } elseif ($xr.Depth -eq 2 -and $inGroup -and $xr.LocalName -eq "PackageVersion" -and
-                              $xr.GetAttribute("Include") -eq $PackageId -and -not $xr.GetAttribute("Condition")) {
-                        $existing = $xr.GetAttribute("Version")
-                        if ($null -eq $existing) { $existing = "" }
+                        $groupConditional = $false
+                    } elseif ($xr.Depth -eq 2 -and $xr.LocalName -eq "PackageVersion" -and
+                              $xr.GetAttribute("Include") -eq $PackageId) {
+                        if ($inGroup -and -not $xr.GetAttribute("Condition")) {
+                            $existing = $xr.GetAttribute("Version")
+                            if ($null -eq $existing) { $existing = "" }
+                            $matchOpen = -not $xr.IsEmptyElement -and $existing -eq ""
+                        } else {
+                            $conditionalHit = $true
+                        }
+                    } elseif ($xr.Depth -eq 3 -and $matchOpen -and $xr.LocalName -eq "Version") {
+                        $inVersion = $true
                     }
                     if ($xr.IsEmptyElement -and $xr.Depth -eq 1) { $inGroup = $false }
+                } elseif ($xr.NodeType -eq [System.Xml.XmlNodeType]::Text -and $inVersion) {
+                    $existing = $xr.Value.Trim()
                 } elseif ($xr.NodeType -eq [System.Xml.XmlNodeType]::EndElement) {
+                    if ($xr.Depth -eq 3) { $inVersion = $false }
+                    if ($xr.Depth -eq 2) { $matchOpen = $false }
                     $at = $lineOffsets[$lineInfo.LineNumber - 1] + $lineInfo.LinePosition - 3
                     if ($xr.Depth -eq 1 -and $xr.LocalName -eq "ItemGroup" -and $inGroup) {
                         $groupCloses += $at
@@ -164,15 +180,23 @@ function Add-PackageVersion {
     }
 
     if ($null -ne $existing) {
-        if ($existing -ne "" -and $existing -ne $Version) {
+        if ($existing -eq "") {
+            $script:skipped += "$propsPath ($PackageId is declared without a Version; set it to $Version manually)"
+        } elseif ($existing -ne $Version) {
             $script:skipped += "$propsPath ($PackageId already pinned at $existing, left as is; -IncludeBlazorUi expects $Version)"
         }
         return
     }
+    if ($conditionalHit) {
+        # Appending an unconditional entry would duplicate the item whenever the condition holds
+        # (NU1506), so leave the conditional declaration for a human to normalize.
+        $script:skipped += "$propsPath ($PackageId is declared only under a Condition; resolve manually to avoid a duplicate PackageVersion)"
+        return
+    }
 
     $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
-    # A closing tag is insertable only when it sits alone on its line; anything else (inline
-    # groups, compact files) is left for a human rather than risking invalid XML.
+    # A closing tag alone on its line gets a formatted multi-line insert; otherwise (compact
+    # files) the entry is inserted inline at the parser-derived tag index, which is valid XML.
     function Get-LineStart([string] $t, [int] $index) { $t.LastIndexOf("`n", [Math]::Max($index - 1, 0)) + 1 }
     function Test-OwnLine([string] $t, [int] $index) {
         $s = Get-LineStart $t $index
@@ -184,14 +208,25 @@ function Add-PackageVersion {
         if (Test-OwnLine $text $groupCloses[$g]) { $groupIndex = $groupCloses[$g]; break }
     }
     $newGroup = $false
-    if ($groupIndex -ge 0) {
+    $inline = $false
+    if ($groupIndex -lt 0 -and $groupCloses.Count -gt 0) {
+        $groupIndex = $groupCloses[$groupCloses.Count - 1]
+        $inline = $true
+    }
+    if ($inline) {
+        $insertAt = $groupIndex
+    } elseif ($groupIndex -ge 0) {
         $ls = Get-LineStart $text $groupIndex
         $closeIndent = $text.Substring($ls, $groupIndex - $ls)
         # Group sits one level under <Project>, so its own indent is the file's indent unit.
         $unit = if ($closeIndent.Length -gt 0) { $closeIndent } else { "    " }
         $indent = $closeIndent + $unit
         $insertAt = $ls
-    } elseif ($projectClose -ge 0 -and (Test-OwnLine $text $projectClose)) {
+    } elseif ($projectClose -ge 0 -and -not (Test-OwnLine $text $projectClose)) {
+        $inline = $true
+        $newGroup = $true
+        $insertAt = $projectClose
+    } elseif ($projectClose -ge 0) {
         # No usable unconditional group: add a dedicated one so the pin is always effective.
         $ls = Get-LineStart $text $projectClose
         $unit = "    "
@@ -200,20 +235,22 @@ function Add-PackageVersion {
         $insertAt = $ls
         $newGroup = $true
     } else {
-        $script:skipped += "$propsPath (no insertable unconditional <ItemGroup>; $manual)"
+        $script:skipped += "$propsPath (no <Project> closing tag found; $manual)"
         return
     }
+    if ($inline) { $indent = ""; $eol = "" }
     $single = "$indent<PackageVersion Include=`"$PackageId`" Version=`"$Version`" />"
     # CSharpier wraps XML elements wider than 100 columns; emit the wrapped form so a
     # freshly bootstrapped repo passes `csharpier check` without a reformat.
-    $entry = if ($single.Length -le 100) {
+    $entry = if ($inline -or $single.Length -le 100) {
         $single
     } else {
         $inner = "$indent$unit"
         @("$indent<PackageVersion", "${inner}Include=`"$PackageId`"", "${inner}Version=`"$Version`"", "$indent/>") -join $eol
     }
     if ($newGroup) {
-        $entry = "$groupIndent<ItemGroup>$eol$entry$eol$groupIndent</ItemGroup>"
+        $gi = if ($inline) { "" } else { $groupIndent }
+        $entry = "$gi<ItemGroup>$eol$entry$eol$gi</ItemGroup>"
     }
     $text = $text.Insert($insertAt, $entry + $eol)
     [System.IO.File]::WriteAllText($propsPath, $text, $encoding)
