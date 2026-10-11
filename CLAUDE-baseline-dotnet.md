@@ -302,4 +302,3 @@ Compose these from the template repo when they fit the project:
 
 - `CLAUDE-domain-driven-design.md` -- domain modeling principles (value objects, state
   types over enums, outcomes as types).
-- `CLAUDE-product-manager.md` -- senior-PM spec review behavior for idea docs.

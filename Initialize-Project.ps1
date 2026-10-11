@@ -6,7 +6,7 @@
     Copies the starter files (build props, hooks, .editorconfig, .claude skills and
     commands) and the baseline CLAUDE conventions into a target repo, replacing the
     {{PROJECT_NAME}} placeholder. Existing files in the target are never overwritten;
-    they are reported and skipped. Optionally composes the DDD and PM modules.
+    they are reported and skipped. Optionally composes the DDD and Blazor UI modules.
 
 .PARAMETER TargetDir
     Root of the repo to bootstrap. Must exist.
@@ -18,10 +18,6 @@
 
 .PARAMETER IncludeDdd
     Also copy CLAUDE-domain-driven-design.md and import it from CLAUDE.md.
-
-.PARAMETER IncludePm
-    Also copy CLAUDE-product-manager.md and import it from CLAUDE.md. Use this only when
-    PM review behavior should be always on.
 
 .PARAMETER IncludeBlazorUi
     Also copy CLAUDE-blazor-ui.md and import it from CLAUDE.md. Implies -IncludeDdd: the
@@ -50,7 +46,6 @@ param(
     })]
     [string] $ProjectName,
     [switch] $IncludeDdd,
-    [switch] $IncludePm,
     [switch] $IncludeBlazorUi
 )
 
@@ -246,9 +241,6 @@ if (Test-Path $baselineDest) {
 if ($IncludeDdd) {
     Copy-IfAbsent -Source (Join-Path $templateRoot "CLAUDE-domain-driven-design.md") -Destination (Join-Path $TargetDir "CLAUDE-domain-driven-design.md")
 }
-if ($IncludePm) {
-    Copy-IfAbsent -Source (Join-Path $templateRoot "CLAUDE-product-manager.md") -Destination (Join-Path $TargetDir "CLAUDE-product-manager.md")
-}
 if ($IncludeBlazorUi) {
     Copy-IfAbsent -Source (Join-Path $templateRoot "CLAUDE-blazor-ui.md") -Destination (Join-Path $TargetDir "CLAUDE-blazor-ui.md")
     $blazorPackages = [ordered]@{
@@ -276,7 +268,6 @@ if (Test-Path $claudeMd) {
         "@CLAUDE-baseline.md"
     )
     if ($IncludeDdd) { $lines += "@CLAUDE-domain-driven-design.md" }
-    if ($IncludePm) { $lines += "@CLAUDE-product-manager.md" }
     if ($IncludeBlazorUi) { $lines += "@CLAUDE-blazor-ui.md" }
     $lines += @(
         "",
