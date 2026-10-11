@@ -15,7 +15,7 @@ others).
 | `CLAUDE-blazor-ui.md` | Optional module: Blazor WebAssembly UI conventions (asset delivery, icons, navigation, testability, component accessibility and required parameters, editable rows, styling). Pairs with the DDD module. |
 | `openspec-idea-template.md` | Template for OpenSpec idea docs. |
 | `starter/` | Files copied into a new repo: `Directory.Build.props`, `Directory.Packages.props`, `global.json`, `nuget.config`, `coverlet.runsettings`, `.config/dotnet-tools.json`, `.editorconfig`, `.gitattributes`, `.pr_agent.toml`, `.githooks/` (Conventional Commits, CSharpier, workflow/shell lint, and full-suite pre-push hooks), `.github/` (CI below), and `.claude/` (skills + commands below). |
-| `starter/.claude/skills/` | `openspec-*` suite (7), `triage-bot-comments`, `coverage-report`, `verify-pr-checklist`, `review-spec`. |
+| `starter/.claude/skills/` | `openspec-*` suite (7). |
 | `starter/.claude/commands/opsx/` | Short-form OpenSpec slash commands. |
 | `starter/.github/workflows/` | `ci.yaml` (build, test, SonarCloud quality gate, actionlint/ShellCheck workflow lint; skips docs-only PRs via a path allowlist, with a `verify-path-allowlists-sync` job guarding the two copies of that list) and `openspec-archive-check.yml` (fails a PR that leaves a completed OpenSpec change unarchived). |
 | `Initialize-Project.ps1` | Bootstrap script (Windows PowerShell 5.1 compatible). |
@@ -59,8 +59,7 @@ SonarCloud project whose key matches `SONAR_PROJECT_KEY` -- or delete the
 `sonarqube-analysis` job and drop the fork guard on the `Run tests` step so tests run for
 every PR.
 
-`review-spec` (skill, on-demand) and `CLAUDE-product-manager.md` (`-IncludePm`, always-on
-context) are two forms of the same PM review behavior. Pick one; the skill is the default.
+`CLAUDE-product-manager.md` (`-IncludePm`) adds always-on PM review context; it is opt-in.
 
 ## Updating conventions
 

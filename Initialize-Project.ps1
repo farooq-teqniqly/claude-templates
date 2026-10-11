@@ -21,8 +21,7 @@
 
 .PARAMETER IncludePm
     Also copy CLAUDE-product-manager.md and import it from CLAUDE.md. Use this only when
-    PM review behavior should be always on; the copied review-spec skill is the on-demand
-    form of the same thing, so do not use both.
+    PM review behavior should be always on.
 
 .PARAMETER IncludeBlazorUi
     Also copy CLAUDE-blazor-ui.md and import it from CLAUDE.md. Implies -IncludeDdd: the
