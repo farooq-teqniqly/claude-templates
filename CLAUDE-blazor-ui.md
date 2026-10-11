@@ -19,6 +19,8 @@ consuming repo's `CLAUDE.md`.
 - Use the icon font already loaded on the page (e.g. Bootstrap Icons) instead of inline
   `<svg>` markup. An inline SVG duplicates an icon the font already provides and drifts
   from it silently.
+- Exception: a brand/wordmark mark with no icon-font equivalent (e.g. a product logo)
+  may stay inline SVG -- it isn't duplicating something the font already provides.
 - Mark decorative icons `aria-hidden="true"`. When an icon is the only content of a
   control, pair it with a `visually-hidden` text label.
 
@@ -26,7 +28,8 @@ consuming repo's `CLAUDE.md`.
 
 - Use `NavLink`, never a plain `<a href="">`, for in-app navigation. An empty or
   mistyped `href` on a plain anchor resolves to the current document instead of routing
-  -- `NavLink` fails to compile without one.
+  -- `NavLink` makes the destination explicit and highlights the active route. It does not
+  enforce `href` at compile time (see "Component accessibility and required parameters" below).
 - Every interactive control needs an accessible name: visible text, `title`, or a
   `visually-hidden` label -- never an icon alone.
 
@@ -35,6 +38,19 @@ consuming repo's `CLAUDE.md`.
 - Interactive elements a test needs to target carry a `data-testid` attribute. For an
   element repeated per row, suffix the id with the row's identifier
   (`data-testid="save-@row.Id"`) so tests can address one row without ambiguity.
+
+## Component accessibility and required parameters
+
+- A Razor component's generated class is `public` -- the Razor compiler hardcodes
+  `public partial` (`ComponentDocumentClassifierPass`), and there is currently no
+  directive or MSBuild option to change that (tracked in dotnet/roslyn#85460), so
+  components are exempt from the baseline's `internal sealed`-by-default rule
+  (a framework constraint, not an oversight to flag in review).
+- Mark a `[Parameter]` `[EditorRequired]` whenever the component has no sensible default
+  for it (e.g. a `href`, a `data-testid`, a label) -- especially when the component
+  wraps `NavLink`, which takes `href` as an unmatched attribute and so gives no
+  required-parameter diagnostic; `[EditorRequired]` on the wrapper adds that missing
+  check.
 
 ## Editable rows
 
