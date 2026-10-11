@@ -131,6 +131,7 @@ function Add-PackageVersion {
     $groupCloses = @()   # start index of </ItemGroup> for each unconditional top-level group
     $projectClose = -1
     $rootEmptyName = $null
+    $rootNameAt = -1
     try {
         $xr = [System.Xml.XmlReader]::Create((New-Object System.IO.StringReader($text)), $settings)
         try {
@@ -141,7 +142,10 @@ function Add-PackageVersion {
                 if ($xr.NodeType -eq [System.Xml.XmlNodeType]::Element) {
                     if ($xr.Depth -eq 0) {
                         # A self-closing root (<Project />) emits no EndElement; remember its name.
-                        if ($xr.IsEmptyElement) { $rootEmptyName = $xr.Name }
+                        if ($xr.IsEmptyElement) {
+                            $rootEmptyName = $xr.Name
+                            $rootNameAt = $lineOffsets[$lineInfo.LineNumber - 1] + $lineInfo.LinePosition - 1
+                        }
                     } elseif ($xr.Depth -eq 1 -and $xr.LocalName -eq "ItemGroup") {
                         $inGroup = -not $xr.HasAttributes -or -not $xr.GetAttribute("Condition")
                         $groupConditional = -not $inGroup
@@ -185,12 +189,27 @@ function Add-PackageVersion {
     }
 
     if ($rootEmptyName) {
-        # Expand <Project /> to <Project></Project> (the root's "/>" is the last one in the text
-        # unless trailing comments contain one; the result is re-validated before writing).
-        $slash = $text.LastIndexOf("/>")
-        $expanded = $text.Substring(0, $slash) + "></$rootEmptyName>" + $text.Substring($slash + 2)
+        # Expand <Project /> to <Project></Project>. Start at the parser-reported root name and
+        # skip quoted attribute values, so a "/>" in any comment or PI elsewhere is never hit.
+        $slash = -1
+        $quote = [char]0
+        for ($i = $rootNameAt; $i -lt $text.Length - 1; $i++) {
+            $c = $text[$i]
+            if ($quote -ne [char]0) {
+                if ($c -eq $quote) { $quote = [char]0 }
+            } elseif ($c -eq '"' -or $c -eq "'") {
+                $quote = $c
+            } elseif ($c -eq '/' -and $text[$i + 1] -eq '>') {
+                $slash = $i
+                break
+            }
+        }
+        if ($slash -lt 0) {
+            $script:skipped += "$propsPath (could not locate the <$rootEmptyName /> tag end; $manual)"
+            return
+        }
+        $text = $text.Substring(0, $slash) + "></$rootEmptyName>" + $text.Substring($slash + 2)
         $projectClose = $slash + 1
-        $text = $expanded
     }
 
     if ($null -ne $existing) {
@@ -267,10 +286,16 @@ function Add-PackageVersion {
         $entry = "$gi<ItemGroup>$eol$entry$eol$gi</ItemGroup>"
     }
     $text = $text.Insert($insertAt, $entry + $eol)
-    # Fail safe: never write a file that is not well-formed XML.
+    # Fail safe: never write a file that is not well-formed XML or whose new pin is not a real
+    # <Project>/<ItemGroup>/<PackageVersion> element (e.g. swallowed by a comment).
     try {
+        $doc = New-Object System.Xml.XmlDocument
+        $doc.XmlResolver = $null
         $vr = [System.Xml.XmlReader]::Create((New-Object System.IO.StringReader($text)), $settings)
-        try { while ($vr.Read()) { } } finally { $vr.Dispose() }
+        try { $doc.Load($vr) } finally { $vr.Dispose() }
+        $pins = @($doc.SelectNodes("/*[local-name()='Project']/*[local-name()='ItemGroup']/*[local-name()='PackageVersion']") |
+            Where-Object { $_.GetAttribute("Include") -eq $PackageId })
+        if ($pins.Count -ne 1) { throw "the new entry is not a direct child of <Project>" }
     } catch {
         $script:skipped += "$propsPath (could not insert safely: $($_.Exception.Message); $manual)"
         return
