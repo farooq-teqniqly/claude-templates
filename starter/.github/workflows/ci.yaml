@@ -27,6 +27,8 @@ on:
       - ".editorconfig"
       - "coverlet.runsettings"
       - "Directory.Build.rsp"
+      - ".config/dotnet-tools.json"
+      - ".globalconfig"
   pull_request:
   workflow_dispatch:
 
@@ -76,6 +78,8 @@ jobs:
               - ".editorconfig"
               - "coverlet.runsettings"
               - "Directory.Build.rsp"
+              - ".config/dotnet-tools.json"
+              - ".globalconfig"
 
   # Always runs (no `needs`/`if` on the code filter). The two path lists above are
   # hand-duplicated; if this job were gated on the filter, dropping an entry from
@@ -237,16 +241,13 @@ jobs:
 
       - name: Begin SonarQube analysis
         run: |
-          dotnet sonarscanner begin \
-            /k:"${{env.SONAR_PROJECT_KEY}}" \
-            /o:"${{env.SONAR_ORGANIZATION}}" \
-            /d:sonar.token="${{env.SONAR_TOKEN}}" \
-            /d:sonar.host.url="https://sonarcloud.io" \
-            /d:sonar.cs.cobertura.reportsPaths="**/coverage.cobertura.xml" \
-            /d:sonar.security.enableProjectScan=true \
-            /d:sonar.qualitygate.wait=true \
-            /d:sonar.coverage.exclusions="${{env.SONAR_EXCLUSIONS}}" \
-            /d:sonar.exclusions="${{env.SONAR_ANALYSIS_EXCLUSIONS}}"
+          # Pass sonar.exclusions only when set: an empty value is not the same as
+          # omitting it and could override scanner-managed exclusions.
+          set --
+          if [ -n "${SONAR_ANALYSIS_EXCLUSIONS}" ]; then
+            set -- "/d:sonar.exclusions=${SONAR_ANALYSIS_EXCLUSIONS}"
+          fi
+          dotnet sonarscanner begin             /k:"${{env.SONAR_PROJECT_KEY}}"             /o:"${{env.SONAR_ORGANIZATION}}"             /d:sonar.token="${{env.SONAR_TOKEN}}"             /d:sonar.host.url="https://sonarcloud.io"             /d:sonar.cs.cobertura.reportsPaths="**/coverage.cobertura.xml"             /d:sonar.security.enableProjectScan=true             /d:sonar.qualitygate.wait=true             /d:sonar.coverage.exclusions="${{env.SONAR_EXCLUSIONS}}"             "$@"
 
       - name: Build solution
         run: dotnet build "{{PROJECT_NAME}}.slnx" --configuration Release --no-restore

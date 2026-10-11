@@ -60,7 +60,7 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
   Exception: a push whose commits touch nothing under `src/`, `tests/`, `.githooks/`,
   `.github/workflows/`, `.github/scripts/`, a `.csproj`/`.props`/`.targets`/`.sln`/`.slnx`
   file, or the root `global.json`/`nuget.config`/`.editorconfig`/`coverlet.runsettings`/
-  `Directory.Build.rsp` (docs, OpenSpec artifacts, README, etc.) skips the test
+  `Directory.Build.rsp`/`.globalconfig`/`.config/dotnet-tools.json` (docs, OpenSpec artifacts, README, etc.) skips the test
   run and prints why instead of paying the full suite's cost for a diff that cannot
   break a test -- `global.json`/`nuget.config`/`.editorconfig` are treated as code for
   this check since they drive SDK selection, package restore, and (with
