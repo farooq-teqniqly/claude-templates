@@ -130,6 +130,7 @@ function Add-PackageVersion {
     $inVersion = $false
     $groupCloses = @()   # start index of </ItemGroup> for each unconditional top-level group
     $projectClose = -1
+    $rootEmptyName = $null
     try {
         $xr = [System.Xml.XmlReader]::Create((New-Object System.IO.StringReader($text)), $settings)
         try {
@@ -138,15 +139,19 @@ function Add-PackageVersion {
             $inGroup = $false
             while ($xr.Read()) {
                 if ($xr.NodeType -eq [System.Xml.XmlNodeType]::Element) {
-                    if ($xr.Depth -eq 1 -and $xr.LocalName -eq "ItemGroup") {
+                    if ($xr.Depth -eq 0) {
+                        # A self-closing root (<Project />) emits no EndElement; remember its name.
+                        if ($xr.IsEmptyElement) { $rootEmptyName = $xr.Name }
+                    } elseif ($xr.Depth -eq 1 -and $xr.LocalName -eq "ItemGroup") {
                         $inGroup = -not $xr.HasAttributes -or -not $xr.GetAttribute("Condition")
                         $groupConditional = -not $inGroup
                     } elseif ($xr.Depth -eq 1) {
                         $inGroup = $false
                         $groupConditional = $false
-                    } elseif ($xr.Depth -eq 2 -and $xr.LocalName -eq "PackageVersion" -and
+                    } elseif ($xr.Depth -ge 2 -and $xr.LocalName -eq "PackageVersion" -and
                               $xr.GetAttribute("Include") -eq $PackageId) {
-                        if ($inGroup -and -not $xr.GetAttribute("Condition")) {
+                        # Any depth counts: a declaration nested in Choose/When is conditional too.
+                        if ($xr.Depth -eq 2 -and $inGroup -and -not $xr.GetAttribute("Condition")) {
                             $existing = $xr.GetAttribute("Version")
                             if ($null -eq $existing) { $existing = "" }
                             $matchOpen = -not $xr.IsEmptyElement -and $existing -eq ""
@@ -179,6 +184,15 @@ function Add-PackageVersion {
         return
     }
 
+    if ($rootEmptyName) {
+        # Expand <Project /> to <Project></Project> (the root's "/>" is the last one in the text
+        # unless trailing comments contain one; the result is re-validated before writing).
+        $slash = $text.LastIndexOf("/>")
+        $expanded = $text.Substring(0, $slash) + "></$rootEmptyName>" + $text.Substring($slash + 2)
+        $projectClose = $slash + 1
+        $text = $expanded
+    }
+
     if ($null -ne $existing) {
         if ($existing -eq "") {
             $script:skipped += "$propsPath ($PackageId is declared without a Version; set it to $Version manually)"
@@ -190,7 +204,7 @@ function Add-PackageVersion {
     if ($conditionalHit) {
         # Appending an unconditional entry would duplicate the item whenever the condition holds
         # (NU1506), so leave the conditional declaration for a human to normalize.
-        $script:skipped += "$propsPath ($PackageId is declared only under a Condition; resolve manually to avoid a duplicate PackageVersion)"
+        $script:skipped += "$propsPath ($PackageId is declared only conditionally (Condition or Choose/When); resolve manually to avoid a duplicate PackageVersion)"
         return
     }
 
@@ -253,6 +267,14 @@ function Add-PackageVersion {
         $entry = "$gi<ItemGroup>$eol$entry$eol$gi</ItemGroup>"
     }
     $text = $text.Insert($insertAt, $entry + $eol)
+    # Fail safe: never write a file that is not well-formed XML.
+    try {
+        $vr = [System.Xml.XmlReader]::Create((New-Object System.IO.StringReader($text)), $settings)
+        try { while ($vr.Read()) { } } finally { $vr.Dispose() }
+    } catch {
+        $script:skipped += "$propsPath (could not insert safely: $($_.Exception.Message); $manual)"
+        return
+    }
     [System.IO.File]::WriteAllText($propsPath, $text, $encoding)
     $script:copied += "$propsPath (added $PackageId $Version)"
 }
