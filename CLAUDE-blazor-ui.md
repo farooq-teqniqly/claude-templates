@@ -46,8 +46,9 @@ consuming repo's `CLAUDE.md`.
   oversight to flag in review).
 - Mark a `[Parameter]` `[EditorRequired]` whenever the component has no sensible default
   for it (e.g. a `href`, a `data-testid`, a label) -- especially when the component
-  wraps `NavLink`, whose own required-`href` compile-time safety a wrapping component
-  would otherwise silently lose.
+  wraps `NavLink`, which takes `href` as an unmatched attribute and so gives no
+  required-parameter diagnostic; `[EditorRequired]` on the wrapper adds that missing
+  check.
 
 ## Editable rows
 

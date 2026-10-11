@@ -12,7 +12,7 @@ others).
 | `CLAUDE-baseline-dotnet.md` | Shared .NET conventions (stack defaults, code style, testing, commits). `{{PROJECT_NAME}}` is replaced at bootstrap. |
 | `CLAUDE-domain-driven-design.md` | Optional module: domain modeling principles. |
 | `CLAUDE-product-manager.md` | Optional module: senior-PM spec review behavior. |
-| `CLAUDE-blazor-ui.md` | Optional module: Blazor WebAssembly UI conventions (asset delivery, icons, navigation, testability, editable rows, styling). Pairs with the DDD module. |
+| `CLAUDE-blazor-ui.md` | Optional module: Blazor WebAssembly UI conventions (asset delivery, icons, navigation, testability, component accessibility and required parameters, editable rows, styling). Pairs with the DDD module. |
 | `openspec-idea-template.md` | Template for OpenSpec idea docs. |
 | `starter/` | Files copied into a new repo: `Directory.Build.props`, `Directory.Packages.props`, `global.json`, `nuget.config`, `coverlet.runsettings`, `.config/dotnet-tools.json`, `.editorconfig`, `.gitattributes`, `.pr_agent.toml`, `.githooks/` (Conventional Commits, CSharpier, workflow/shell lint, and full-suite pre-push hooks), `.github/` (CI below), and `.claude/` (skills + commands below). |
 | `starter/.claude/skills/` | `openspec-*` suite (7), `triage-bot-comments`, `coverage-report`, `verify-pr-checklist`, `review-spec`. |
