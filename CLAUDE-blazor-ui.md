@@ -19,6 +19,8 @@ consuming repo's `CLAUDE.md`.
 - Use the icon font already loaded on the page (e.g. Bootstrap Icons) instead of inline
   `<svg>` markup. An inline SVG duplicates an icon the font already provides and drifts
   from it silently.
+- Exception: a brand/wordmark mark with no icon-font equivalent (e.g. a product logo)
+  may stay inline SVG -- it isn't duplicating something the font already provides.
 - Mark decorative icons `aria-hidden="true"`. When an icon is the only content of a
   control, pair it with a `visually-hidden` text label.
 
@@ -35,6 +37,17 @@ consuming repo's `CLAUDE.md`.
 - Interactive elements a test needs to target carry a `data-testid` attribute. For an
   element repeated per row, suffix the id with the row's identifier
   (`data-testid="save-@row.Id"`) so tests can address one row without ambiguity.
+
+## Component accessibility and required parameters
+
+- A Razor component's generated class is always `public` -- the Razor SDK's code
+  generator provides no directive to make it `internal`, so components are exempt from
+  the baseline's `internal sealed`-by-default rule (a framework constraint, not an
+  oversight to flag in review).
+- Mark a `[Parameter]` `[EditorRequired]` whenever the component has no sensible default
+  for it (e.g. a `href`, a `data-testid`, a label) -- especially when the component
+  wraps `NavLink`, whose own required-`href` compile-time safety a wrapping component
+  would otherwise silently lose.
 
 ## Editable rows
 
