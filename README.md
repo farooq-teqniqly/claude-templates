@@ -48,6 +48,12 @@ The hooks and the `workflow-lint` CI job need
 binaries. Committing a workflow or shell script without them fails rather than silently
 skipping the lint, so document them in the new repo's README as required tooling.
 
+`ci.yaml`'s docs-only skip is an allowlist kept in two places (`on.push.paths` and the
+`changes` job filter), plus a third regex copy in `.githooks/pre-push`. In repos created
+from the starter, mark the `verify-path-allowlists-sync` job as a **required status check**
+on `main` (branch protection) so drift between the lists is blocked, not just flagged. When
+a new kind of build-affecting file is added, extend all three copies in the same PR.
+
 After bootstrapping, `ci.yaml` still needs `SONAR_TOKEN` in repository secrets and a
 SonarCloud project whose key matches `SONAR_PROJECT_KEY` -- or delete the
 `sonarqube-analysis` job and drop the fork guard on the `Run tests` step so tests run for
