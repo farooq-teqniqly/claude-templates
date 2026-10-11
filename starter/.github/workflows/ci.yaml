@@ -6,9 +6,11 @@ on:
     # The changes job below cannot filter push events (see its comment), so the
     # docs-only skip for main is expressed at the trigger instead. This is an
     # allowlist: a push runs CI only if it touches a path that can affect the
-    # build. An allowlist fails safe -- a new kind of file builds until it is
-    # listed, whereas a denylist silently skips it. Keep this list identical to
-    # the changes job's `code` filter; verify-path-allowlists-sync enforces it.
+    # build. Trade-off: a NEW kind of build-affecting file (a new config or
+    # tooling file) does NOT trigger CI until its pattern is added here and to the
+    # changes job's `code` filter -- add the pattern in the same PR that adds the
+    # file. Keep this list identical to that filter; verify-path-allowlists-sync
+    # enforces it.
     paths:
       - "src/**"
       - "tests/**"
@@ -44,8 +46,9 @@ jobs:
       #
       # Allowlist: only the paths below can change build or test output, so
       # everything else (markdown, docs/, openspec/, LICENSE, unrecognized config)
-      # is docs-only. Do not turn this back into a denylist -- a config file
-      # outside the list of exclusions would silently trip or skip the build.
+      # is docs-only. A new build-affecting file type is NOT built until its
+      # pattern is added here and to on.push.paths above, so add the pattern in
+      # the same PR that introduces the file.
       #
       # PR-only: on pull_request the action diffs via the GitHub API and needs no
       # working tree. On push/workflow_dispatch it would shell out to git (no

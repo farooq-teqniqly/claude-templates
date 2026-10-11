@@ -7,10 +7,12 @@ set -eu
 
 workflow=${1:-.github/workflows/ci.yaml}
 
-# Entries of a YAML list: the "- ..." lines directly under the line matching $1.
+# Entries of a YAML list: the "- ..." lines under the line matching $1. Blank and
+# comment lines inside the list are skipped; any other line ends it.
 list_after() {
 	awk -v start="$1" '
 		found && /^[[:space:]]*-[[:space:]]/ { sub(/^[[:space:]]*-[[:space:]]*/, ""); gsub(/"/, ""); print; next }
+		found && /^[[:space:]]*(#.*)?$/ { next }
 		found { exit }
 		$0 ~ start { found = 1 }
 	' "$workflow" | sort
