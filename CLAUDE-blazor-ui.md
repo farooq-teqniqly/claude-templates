@@ -41,9 +41,9 @@ consuming repo's `CLAUDE.md`.
 ## Component accessibility and required parameters
 
 - A Razor component's generated class is always `public` -- the Razor SDK's code
-  generator provides no directive to make it `internal`, so components are exempt from
-  the baseline's `internal sealed`-by-default rule (a framework constraint, not an
-  oversight to flag in review).
+  generator emits it as `public` and, as far as we know, offers no directive to change
+  that, so components are exempt from the baseline's `internal sealed`-by-default rule
+  (a framework constraint, not an oversight to flag in review).
 - Mark a `[Parameter]` `[EditorRequired]` whenever the component has no sensible default
   for it (e.g. a `href`, a `data-testid`, a label) -- especially when the component
   wraps `NavLink`, which takes `href` as an unmatched attribute and so gives no
