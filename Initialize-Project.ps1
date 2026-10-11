@@ -19,10 +19,6 @@
 .PARAMETER IncludeDdd
     Also copy CLAUDE-domain-driven-design.md and import it from CLAUDE.md.
 
-.PARAMETER IncludePm
-    Also copy CLAUDE-product-manager.md and import it from CLAUDE.md. Use this only when
-    PM review behavior should be always on.
-
 .PARAMETER IncludeBlazorUi
     Also copy CLAUDE-blazor-ui.md and import it from CLAUDE.md. Implies -IncludeDdd: the
     module cross-references it for the outcome types editable-row actions call into.
@@ -48,7 +44,6 @@ param(
     })]
     [string] $ProjectName,
     [switch] $IncludeDdd,
-    [switch] $IncludePm,
     [switch] $IncludeBlazorUi
 )
 
@@ -117,9 +112,6 @@ if (Test-Path $baselineDest) {
 if ($IncludeDdd) {
     Copy-IfAbsent -Source (Join-Path $templateRoot "CLAUDE-domain-driven-design.md") -Destination (Join-Path $TargetDir "CLAUDE-domain-driven-design.md")
 }
-if ($IncludePm) {
-    Copy-IfAbsent -Source (Join-Path $templateRoot "CLAUDE-product-manager.md") -Destination (Join-Path $TargetDir "CLAUDE-product-manager.md")
-}
 if ($IncludeBlazorUi) {
     Copy-IfAbsent -Source (Join-Path $templateRoot "CLAUDE-blazor-ui.md") -Destination (Join-Path $TargetDir "CLAUDE-blazor-ui.md")
 }
@@ -138,7 +130,6 @@ if (Test-Path $claudeMd) {
         "@CLAUDE-baseline.md"
     )
     if ($IncludeDdd) { $lines += "@CLAUDE-domain-driven-design.md" }
-    if ($IncludePm) { $lines += "@CLAUDE-product-manager.md" }
     if ($IncludeBlazorUi) { $lines += "@CLAUDE-blazor-ui.md" }
     $lines += @(
         "",
