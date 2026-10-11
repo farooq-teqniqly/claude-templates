@@ -93,6 +93,9 @@ jobs:
       - name: Verify push paths and code filter match
         run: sh .github/scripts/verify-path-allowlists-sync.sh
 
+      - name: Test the sync verifier
+        run: sh .github/scripts/test-verify-path-allowlists-sync.sh
+
   build:
     needs: changes
     if: needs.changes.outputs.code == 'true'
