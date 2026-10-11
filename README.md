@@ -17,7 +17,7 @@ others).
 | `starter/` | Files copied into a new repo: `Directory.Build.props`, `Directory.Packages.props`, `global.json`, `nuget.config`, `coverlet.runsettings`, `.config/dotnet-tools.json`, `.editorconfig`, `.gitattributes`, `.pr_agent.toml`, `.githooks/` (Conventional Commits, CSharpier, workflow/shell lint, and full-suite pre-push hooks), `.github/` (CI below), and `.claude/` (skills + commands below). |
 | `starter/.claude/skills/` | `openspec-*` suite (7), `triage-bot-comments`, `coverage-report`, `verify-pr-checklist`, `review-spec`. |
 | `starter/.claude/commands/opsx/` | Short-form OpenSpec slash commands. |
-| `starter/.github/workflows/` | `ci.yaml` (build, test, SonarCloud quality gate, actionlint/ShellCheck workflow lint; skips docs-only PRs) and `openspec-archive-check.yml` (fails a PR that leaves a completed OpenSpec change unarchived). |
+| `starter/.github/workflows/` | `ci.yaml` (build, test, SonarCloud quality gate, actionlint/ShellCheck workflow lint; skips docs-only PRs via a path allowlist, with a `verify-path-allowlists-sync` job guarding the two copies of that list) and `openspec-archive-check.yml` (fails a PR that leaves a completed OpenSpec change unarchived). |
 | `Initialize-Project.ps1` | Bootstrap script (Windows PowerShell 5.1 compatible). |
 
 ## Bootstrapping a new project
@@ -47,6 +47,12 @@ The hooks and the `workflow-lint` CI job need
 [ShellCheck](https://github.com/koalaman/shellcheck/releases) on `PATH` -- both are single
 binaries. Committing a workflow or shell script without them fails rather than silently
 skipping the lint, so document them in the new repo's README as required tooling.
+
+`ci.yaml`'s docs-only skip is an allowlist kept in two places (`on.push.paths` and the
+`changes` job filter), plus a third regex copy in `.githooks/pre-push`. In repos created
+from the starter, mark the `verify-path-allowlists-sync` job as a **required status check**
+on `main` (branch protection) so drift between the lists is blocked, not just flagged. When
+a new kind of build-affecting file is added, extend all three copies in the same PR.
 
 After bootstrapping, `ci.yaml` still needs `SONAR_TOKEN` in repository secrets and a
 SonarCloud project whose key matches `SONAR_PROJECT_KEY` -- or delete the
