@@ -21,7 +21,9 @@
 
 .PARAMETER IncludeBlazorUi
     Also copy CLAUDE-blazor-ui.md and import it from CLAUDE.md. Implies -IncludeDdd: the
-    module cross-references it for the outcome types editable-row actions call into.
+    module cross-references it for the outcome types editable-row actions call into. Also
+    ensures the target's Directory.Packages.props pins bunit and the Blazor component
+    packages (added if missing, even when the file already existed).
 
 .EXAMPLE
     .\Initialize-Project.ps1 -TargetDir C:\src\other\my-new-app -ProjectName MyNewApp -IncludeDdd
@@ -91,6 +93,217 @@ function Copy-IfAbsent {
     $script:copied += $Destination
 }
 
+# Opt-in modules need extra package pins. Directory.Packages.props is copied verbatim and
+# never overwritten, so conditional entries are inserted into the target's copy instead:
+# idempotent, and it also works when the file pre-existed. Reuse this for other flags.
+function Add-PackageVersion {
+    param([string] $PackageId, [string] $Version)
+    $propsPath = Join-Path $TargetDir "Directory.Packages.props"
+    $manual = "add <PackageVersion Include=`"$PackageId`" Version=`"$Version`" /> manually"
+    if (-not (Test-Path $propsPath)) {
+        $script:skipped += "$propsPath ($manual)"
+        return
+    }
+    # StreamReader detects UTF-8/UTF-16/UTF-32 BOMs; writing back with the detected encoding
+    # keeps the bytes consistent with any encoding= in the XML declaration.
+    $reader = New-Object System.IO.StreamReader($propsPath, (New-Object System.Text.UTF8Encoding($false)), $true)
+    try {
+        $text = $reader.ReadToEnd()
+        $encoding = $reader.CurrentEncoding
+    } finally {
+        $reader.Dispose()
+    }
+
+    # Walk the XML (not the raw text) so comments, attribute order/quoting and conditional
+    # groups are handled by the parser. Only direct, unconditional <ItemGroup> children of
+    # <Project> count as effective; <PackageVersion Update=...> alone never declares a pin.
+    $settings = New-Object System.Xml.XmlReaderSettings
+    $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
+    $settings.XmlResolver = $null
+    $lineOffsets = @(0)
+    for ($i = 0; $i -lt $text.Length; $i++) {
+        if ($text[$i] -eq "`n") { $lineOffsets += ($i + 1) }
+    }
+    $existing = $null       # Version of the effective (unconditional) declaration; "" = none given
+    $conditionalHit = $false # a declaration exists but only under a Condition
+    $matchOpen = $false
+    $inVersion = $false
+    $groupCloses = @()   # start index of </ItemGroup> for each unconditional top-level group
+    $projectClose = -1
+    $rootEmptyName = $null
+    $rootNameAt = -1
+    try {
+        $xr = [System.Xml.XmlReader]::Create((New-Object System.IO.StringReader($text)), $settings)
+        try {
+            $lineInfo = [System.Xml.IXmlLineInfo]$xr
+            $depth = 0
+            $inGroup = $false
+            while ($xr.Read()) {
+                if ($xr.NodeType -eq [System.Xml.XmlNodeType]::Element) {
+                    if ($xr.Depth -eq 0) {
+                        # A self-closing root (<Project />) emits no EndElement; remember its name.
+                        if ($xr.IsEmptyElement) {
+                            $rootEmptyName = $xr.Name
+                            $rootNameAt = $lineOffsets[$lineInfo.LineNumber - 1] + $lineInfo.LinePosition - 1
+                        }
+                    } elseif ($xr.Depth -eq 1 -and $xr.LocalName -eq "ItemGroup") {
+                        $inGroup = -not $xr.HasAttributes -or -not $xr.GetAttribute("Condition")
+                        $groupConditional = -not $inGroup
+                    } elseif ($xr.Depth -eq 1) {
+                        $inGroup = $false
+                        $groupConditional = $false
+                    } elseif ($xr.Depth -ge 2 -and $xr.LocalName -eq "PackageVersion" -and
+                              $xr.GetAttribute("Include") -eq $PackageId) {
+                        # Any depth counts: a declaration nested in Choose/When is conditional too.
+                        if ($xr.Depth -eq 2 -and $inGroup -and -not $xr.GetAttribute("Condition")) {
+                            $existing = $xr.GetAttribute("Version")
+                            if ($null -eq $existing) { $existing = "" }
+                            $matchOpen = -not $xr.IsEmptyElement -and $existing -eq ""
+                        } else {
+                            $conditionalHit = $true
+                        }
+                    } elseif ($xr.Depth -eq 3 -and $matchOpen -and $xr.LocalName -eq "Version") {
+                        $inVersion = $true
+                    }
+                    if ($xr.IsEmptyElement -and $xr.Depth -eq 1) { $inGroup = $false }
+                } elseif ($xr.NodeType -eq [System.Xml.XmlNodeType]::Text -and $inVersion) {
+                    $existing = $xr.Value.Trim()
+                } elseif ($xr.NodeType -eq [System.Xml.XmlNodeType]::EndElement) {
+                    if ($xr.Depth -eq 3) { $inVersion = $false }
+                    if ($xr.Depth -eq 2) { $matchOpen = $false }
+                    $at = $lineOffsets[$lineInfo.LineNumber - 1] + $lineInfo.LinePosition - 3
+                    if ($xr.Depth -eq 1 -and $xr.LocalName -eq "ItemGroup" -and $inGroup) {
+                        $groupCloses += $at
+                        $inGroup = $false
+                    } elseif ($xr.Depth -eq 0 -and $xr.LocalName -eq "Project") {
+                        $projectClose = $at
+                    }
+                }
+            }
+        } finally {
+            $xr.Dispose()
+        }
+    } catch {
+        $script:skipped += "$propsPath (not parseable as XML: $($_.Exception.Message); $manual)"
+        return
+    }
+
+    if ($rootEmptyName) {
+        # Expand <Project /> to <Project></Project>. Start at the parser-reported root name and
+        # skip quoted attribute values, so a "/>" in any comment or PI elsewhere is never hit.
+        $slash = -1
+        $quote = [char]0
+        for ($i = $rootNameAt; $i -lt $text.Length - 1; $i++) {
+            $c = $text[$i]
+            if ($quote -ne [char]0) {
+                if ($c -eq $quote) { $quote = [char]0 }
+            } elseif ($c -eq '"' -or $c -eq "'") {
+                $quote = $c
+            } elseif ($c -eq '/' -and $text[$i + 1] -eq '>') {
+                $slash = $i
+                break
+            }
+        }
+        if ($slash -lt 0) {
+            $script:skipped += "$propsPath (could not locate the <$rootEmptyName /> tag end; $manual)"
+            return
+        }
+        $text = $text.Substring(0, $slash) + "></$rootEmptyName>" + $text.Substring($slash + 2)
+        $projectClose = $slash + 1
+    }
+
+    if ($null -ne $existing) {
+        if ($existing -eq "") {
+            $script:skipped += "$propsPath ($PackageId is declared without a Version; set it to $Version manually)"
+        } elseif ($existing -ne $Version) {
+            $script:skipped += "$propsPath ($PackageId already pinned at $existing, left as is; -IncludeBlazorUi expects $Version)"
+        }
+        return
+    }
+    if ($conditionalHit) {
+        # Appending an unconditional entry would duplicate the item whenever the condition holds
+        # (NU1506), so leave the conditional declaration for a human to normalize.
+        $script:skipped += "$propsPath ($PackageId is declared only conditionally (Condition or Choose/When); resolve manually to avoid a duplicate PackageVersion)"
+        return
+    }
+
+    $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+    # A closing tag alone on its line gets a formatted multi-line insert; otherwise (compact
+    # files) the entry is inserted inline at the parser-derived tag index, which is valid XML.
+    function Get-LineStart([string] $t, [int] $index) { $t.LastIndexOf("`n", [Math]::Max($index - 1, 0)) + 1 }
+    function Test-OwnLine([string] $t, [int] $index) {
+        $s = Get-LineStart $t $index
+        ($index -ge 0) -and ($index -lt $t.Length) -and $t.Substring($index).StartsWith("<") -and
+            ($t.Substring($s, $index - $s).Trim().Length -eq 0)
+    }
+    $groupIndex = -1
+    for ($g = $groupCloses.Count - 1; $g -ge 0; $g--) {
+        if (Test-OwnLine $text $groupCloses[$g]) { $groupIndex = $groupCloses[$g]; break }
+    }
+    $newGroup = $false
+    $inline = $false
+    if ($groupIndex -lt 0 -and $groupCloses.Count -gt 0) {
+        $groupIndex = $groupCloses[$groupCloses.Count - 1]
+        $inline = $true
+    }
+    if ($inline) {
+        $insertAt = $groupIndex
+    } elseif ($groupIndex -ge 0) {
+        $ls = Get-LineStart $text $groupIndex
+        $closeIndent = $text.Substring($ls, $groupIndex - $ls)
+        # Group sits one level under <Project>, so its own indent is the file's indent unit.
+        $unit = if ($closeIndent.Length -gt 0) { $closeIndent } else { "    " }
+        $indent = $closeIndent + $unit
+        $insertAt = $ls
+    } elseif ($projectClose -ge 0 -and -not (Test-OwnLine $text $projectClose)) {
+        $inline = $true
+        $newGroup = $true
+        $insertAt = $projectClose
+    } elseif ($projectClose -ge 0) {
+        # No usable unconditional group: add a dedicated one so the pin is always effective.
+        $ls = Get-LineStart $text $projectClose
+        $unit = "    "
+        $groupIndent = $text.Substring($ls, $projectClose - $ls) + $unit
+        $indent = $groupIndent + $unit
+        $insertAt = $ls
+        $newGroup = $true
+    } else {
+        $script:skipped += "$propsPath (no <Project> closing tag found; $manual)"
+        return
+    }
+    if ($inline) { $indent = ""; $eol = "" }
+    $single = "$indent<PackageVersion Include=`"$PackageId`" Version=`"$Version`" />"
+    # CSharpier wraps XML elements wider than 100 columns; emit the wrapped form so a
+    # freshly bootstrapped repo passes `csharpier check` without a reformat.
+    $entry = if ($inline -or $single.Length -le 100) {
+        $single
+    } else {
+        $inner = "$indent$unit"
+        @("$indent<PackageVersion", "${inner}Include=`"$PackageId`"", "${inner}Version=`"$Version`"", "$indent/>") -join $eol
+    }
+    if ($newGroup) {
+        $gi = if ($inline) { "" } else { $groupIndent }
+        $entry = "$gi<ItemGroup>$eol$entry$eol$gi</ItemGroup>"
+    }
+    $text = $text.Insert($insertAt, $entry + $eol)
+    # Fail safe: never write a file that is not well-formed XML or whose new pin is not a real
+    # <Project>/<ItemGroup>/<PackageVersion> element (e.g. swallowed by a comment).
+    try {
+        $doc = New-Object System.Xml.XmlDocument
+        $doc.XmlResolver = $null
+        $vr = [System.Xml.XmlReader]::Create((New-Object System.IO.StringReader($text)), $settings)
+        try { $doc.Load($vr) } finally { $vr.Dispose() }
+        $pins = @($doc.SelectNodes("/*[local-name()='Project']/*[local-name()='ItemGroup']/*[local-name()='PackageVersion']") |
+            Where-Object { $_.GetAttribute("Include") -eq $PackageId })
+        if ($pins.Count -ne 1) { throw "the new entry is not a direct child of <Project>" }
+    } catch {
+        $script:skipped += "$propsPath (could not insert safely: $($_.Exception.Message); $manual)"
+        return
+    }
+    [System.IO.File]::WriteAllText($propsPath, $text, $encoding)
+    $script:copied += "$propsPath (added $PackageId $Version)"
+}
+
 # 1. Starter files (build props, hooks, editorconfig, .claude payload).
 Get-ChildItem -Path $starter -Recurse -File -Force | ForEach-Object {
     $relative = $_.FullName.Substring($starter.Length).TrimStart("\")
@@ -114,6 +327,15 @@ if ($IncludeDdd) {
 }
 if ($IncludeBlazorUi) {
     Copy-IfAbsent -Source (Join-Path $templateRoot "CLAUDE-blazor-ui.md") -Destination (Join-Path $TargetDir "CLAUDE-blazor-ui.md")
+    $blazorPackages = [ordered]@{
+        "bunit" = "2.9.0"
+        "Microsoft.AspNetCore.Components.Web" = "10.0.10"
+        "Microsoft.AspNetCore.Components.WebAssembly" = "10.0.10"
+        "Microsoft.AspNetCore.Components.WebAssembly.DevServer" = "10.0.10"
+    }
+    foreach ($id in $blazorPackages.Keys) {
+        Add-PackageVersion -PackageId $id -Version $blazorPackages[$id]
+    }
 }
 
 # 4. CLAUDE.md that imports the baseline (and modules), plus a project section stub.
