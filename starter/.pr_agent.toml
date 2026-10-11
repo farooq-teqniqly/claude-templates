@@ -1,4 +1,5 @@
 # Qodo Merge / PR-Agent repository configuration.
+# Mirrors .github/copilot-instructions.md -- keep the two in sync.
 # Repository-level custom instructions for the reviewer. See
 # https://qodo-merge-docs.qodo.ai for the full option set.
 #
@@ -26,6 +27,10 @@ Respect these deliberate baseline conventions and do not flag them as defects:
   with no additional accessor logic (a working-value view-model, e.g. an editable-row
   type like `Name { get; set; }` seeded from the constructor), assigning directly to
   the property is correct -- do not flag it for missing a `_field` backing field.
+  The rule does not apply to records at all (`sealed record`, `readonly record
+  struct`): the baseline calls for positional syntax on pure data carriers (DTOs,
+  value objects, outcome hierarchies), so do not flag a record's positional
+  constructor for lacking explicit constructors or `_field` backing fields.
 - EF Core-generated migration classes under Migrations/ (including the model
   snapshot) are public partial by generator design; regeneration reverts
   hand-edits, so do not flag their public surface or suggest sealing them.
