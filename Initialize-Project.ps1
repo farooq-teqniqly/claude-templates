@@ -108,20 +108,35 @@ function Add-PackageVersion {
         $script:skipped += "$propsPath (add <PackageVersion Include=`"$PackageId`" Version=`"$Version`" /> manually)"
         return
     }
+    $bytes = [System.IO.File]::ReadAllBytes($propsPath)
+    $hasBom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
     $text = [System.IO.File]::ReadAllText($propsPath)
-    if ($text -match "<PackageVersion\s+Include=`"$([regex]::Escape($PackageId))`"") {
+    # Ignore commented-out entries; tolerate any attribute order, quote style and line wrapping.
+    $live = [regex]::Replace($text, "<!--.*?-->", "", [System.Text.RegularExpressions.RegexOptions]::Singleline)
+    $idPattern = "<PackageVersion\b[^>]*\b(?:Include|Update)\s*=\s*[`"']$([regex]::Escape($PackageId))[`"']"
+    if ($live -match $idPattern) {
         return
     }
     $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
-    $entry = "        <PackageVersion Include=`"$PackageId`" Version=`"$Version`" />"
     $closeIndex = $text.LastIndexOf("</ItemGroup>")
-    if ($closeIndex -lt 0) {
-        $script:skipped += "$propsPath (no <ItemGroup>; add <PackageVersion Include=`"$PackageId`" Version=`"$Version`" /> manually)"
+    $lineStart = if ($closeIndex -ge 0) { $text.LastIndexOf("`n", $closeIndex) + 1 } else { -1 }
+    # Insert only when the closing tag sits on its own line; a one-line <ItemGroup></ItemGroup>
+    # (or no group at all) is left for a human rather than risking invalid XML.
+    if ($closeIndex -lt 0 -or $text.Substring($lineStart, $closeIndex - $lineStart).Trim().Length -gt 0) {
+        $script:skipped += "$propsPath (no insertable <ItemGroup>; add <PackageVersion Include=`"$PackageId`" Version=`"$Version`" /> manually)"
         return
     }
-    $lineStart = $text.LastIndexOf("`n", $closeIndex) + 1
+    $indent = $text.Substring($lineStart, $closeIndex - $lineStart) + "    "
+    $single = "$indent<PackageVersion Include=`"$PackageId`" Version=`"$Version`" />"
+    # CSharpier wraps XML elements wider than 100 columns; emit the wrapped form so a
+    # freshly bootstrapped repo passes `csharpier check` without a reformat.
+    $entry = if ($single.Length -le 100) {
+        $single
+    } else {
+        @("$indent<PackageVersion", "$indent    Include=`"$PackageId`"", "$indent    Version=`"$Version`"", "$indent/>") -join $eol
+    }
     $text = $text.Insert($lineStart, $entry + $eol)
-    [System.IO.File]::WriteAllText($propsPath, $text, (New-Object System.Text.UTF8Encoding($false)))
+    [System.IO.File]::WriteAllText($propsPath, $text, (New-Object System.Text.UTF8Encoding($hasBom)))
     $script:copied += "$propsPath (added $PackageId $Version)"
 }
 
