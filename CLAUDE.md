@@ -23,10 +23,14 @@
 
 After a PR is merged:
 
-- Remove the local worktree (`git worktree remove <path>`) and delete the local
-  branch.
-- Delete the remote branch (`git push origin --delete <branch>`), if it was not
-  already deleted on merge.
 - In the primary checkout, switch to `main` and pull the latest
-  (`git pull --ff-only`). Run `git worktree prune` and `git fetch --prune` to clear
-  stale references.
+  (`git pull --ff-only`) first, so the check below compares against the squashed
+  result.
+- Verify the branch content shipped: `git diff --stat main <branch>` must print
+  nothing. A squash-merged branch reads as unmerged to `git branch --merged`, so
+  `-d` will refuse it and `-D` alone proves nothing. If the diff is not empty, stop:
+  the branch holds unshipped work.
+- Only then remove the local worktree (`git worktree remove <path>`), delete the local
+  branch (`git branch -D <branch>`), and delete the remote branch
+  (`git push origin --delete <branch>`) if it was not already deleted on merge.
+- Run `git worktree prune` and `git fetch --prune` to clear stale references.
