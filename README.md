@@ -50,6 +50,12 @@ The script:
    `SONAR_EXCLUSIONS`. The SDK supplies `Aspire.Hosting.AppHost` implicitly (do not pin it
    centrally: NU1009). Add `Aspire.Hosting.*` integrations and resources yourself. Run the stack with
    `dotnet run --project src/<ProjectName>.AppHost`.
+   The script also creates `<ProjectName>.slnx` and the projects with the dotnet CLI
+   (`src/<ProjectName>` + `tests/<ProjectName>.Tests`; the layers and per-layer test projects
+   with `-IncludeDdd`; `.Blazor` and `.Blazor.Tests` with `-IncludeBlazorUi`; the AppHost is
+   added to the solution with `-IncludeAspire`). Existing projects are never modified, but any
+   scaffold project missing from the solution is added on re-run. Needs the `dotnet` CLI on
+   PATH (otherwise this step is skipped with a warning).
 4. Sets `git config core.hooksPath .githooks` so the Conventional Commits, CSharpier,
    lint, and full-suite pre-push hooks fire.
 

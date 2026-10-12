@@ -169,4 +169,39 @@ Describe "Initialize-Project.ps1 with pre-existing files" {
         }
         $script:result.Output | Should -Match ([regex]::Escape((Split-Path $Rel -Leaf)))
     }
+
+    It "adds the skipped pre-existing project to the solution and still references it" {
+        $listing = (& dotnet sln (Join-Path $script:dir "Demo.slnx") list 2>&1 | Out-String).Replace([char]92, '/')
+        $listing | Should -Match "src/Demo/Demo\.csproj"
+        $listing | Should -Match "tests/Demo\.Tests/Demo\.Tests\.csproj"
+        (Get-Content (Join-Path $script:dir "tests/Demo.Tests/Demo.Tests.csproj") -Raw) | Should -Match "Demo\.csproj"
+    }
+}
+
+Describe "Initialize-Project.ps1 repairs and edge cases" {
+    BeforeAll {
+        $script:dir = New-TempDir
+        $first = Invoke-Init $script:dir @("-IncludeDdd")
+        $first.ExitCode | Should -Be 0 -Because $first.Output
+        # Simulate a run that died before `dotnet sln add`: drop the solution, keep projects.
+        Remove-Item (Join-Path $script:dir "Demo.slnx")
+        # A non-empty project folder without a csproj must not abort the script.
+        Remove-Item (Join-Path $script:dir "tests/Demo.Infrastructure.Tests") -Recurse -Force
+        New-Item -ItemType Directory -Path (Join-Path $script:dir "tests/Demo.Infrastructure.Tests") -Force | Out-Null
+        Set-Content (Join-Path $script:dir "tests/Demo.Infrastructure.Tests/notes.txt") "mine" -NoNewline
+        $script:rerun = Invoke-Init $script:dir @("-IncludeDdd")
+        $script:listing = (& dotnet sln (Join-Path $script:dir "Demo.slnx") list 2>&1 | Out-String).Replace([char]92, '/')
+    }
+    AfterAll { Remove-Item $script:dir -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It "re-adds already-existing projects to a regenerated solution" {
+        $script:rerun.ExitCode | Should -Be 0 -Because $script:rerun.Output
+        $script:listing | Should -Match "src/Demo\.Domain/Demo\.Domain\.csproj"
+        $script:listing | Should -Match "tests/Demo\.ArchitectureTests/Demo\.ArchitectureTests\.csproj"
+    }
+
+    It "skips a non-empty folder without a csproj and leaves it untouched" {
+        $script:rerun.Output | Should -Match "folder not empty"
+        (Get-Content (Join-Path $script:dir "tests/Demo.Infrastructure.Tests/notes.txt") -Raw) | Should -Be "mine"
+    }
 }
