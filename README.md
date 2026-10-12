@@ -111,7 +111,7 @@ every PR.
 
 `Initialize-Project.ps1` is covered by Pester 5 tests in `tests/Initialize-Project.Tests.ps1`.
 They scaffold into temp directories and call the real dotnet CLI, so you need the .NET SDK
-version pinned in `starter/global.json` on `PATH`. CI runs them on Linux with Pester 5.7.1.
+version pinned in `starter/global.json` (10.0.300 or a later feature band) on `PATH`. CI runs them on Linux with Pester 5.7.1.
 
 ```powershell
 # One-time: install Pester 5 (the Windows PowerShell 5.1 built-in is Pester 3 and won't work)
