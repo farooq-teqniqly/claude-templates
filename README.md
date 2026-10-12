@@ -47,8 +47,8 @@ The script:
    file already existed).
    `-IncludeAspire` copies `CLAUDE-aspire.md`, scaffolds `src/<ProjectName>.AppHost` from
    `aspire/` (Aspire SDK 13.6.0), adds `**/<ProjectName>.AppHost/**` to the target `ci.yaml`'s
-   `SONAR_EXCLUSIONS`, and pins `Aspire.Hosting.AppHost` (13.6.0). Add `Aspire.Hosting.*`
-   integrations and resources yourself. Run the stack with
+   `SONAR_EXCLUSIONS`. The SDK supplies `Aspire.Hosting.AppHost` implicitly (do not pin it
+   centrally: NU1009). Add `Aspire.Hosting.*` integrations and resources yourself. Run the stack with
    `dotnet run --project src/<ProjectName>.AppHost`.
 4. Sets `git config core.hooksPath .githooks` so the Conventional Commits, CSharpier,
    lint, and full-suite pre-push hooks fire.

@@ -30,9 +30,9 @@
 .PARAMETER IncludeAspire
     Also copy CLAUDE-aspire.md and import it from CLAUDE.md, scaffold a generic .NET Aspire
     AppHost under src/<ProjectName>.AppHost (SDK project, launchSettings.json; no resource
-    wiring), add <ProjectName>.AppHost to the starter ci.yaml SONAR_EXCLUSIONS, and ensure the
-    target's Directory.Packages.props pins Aspire.Hosting.AppHost (added if missing, even when
-    the file already existed).
+    wiring), and add <ProjectName>.AppHost to the starter ci.yaml SONAR_EXCLUSIONS. The SDK
+    implicitly references Aspire.Hosting.AppHost at its own version, so no package is pinned
+    for it (a central PackageVersion for it would fail restore with NU1009).
 
 .EXAMPLE
     .\Initialize-Project.ps1 -TargetDir C:\src\other\my-new-app -ProjectName MyNewApp -IncludeDdd
@@ -357,7 +357,6 @@ if ($IncludeAspire) {
     Copy-IfAbsent -Source (Join-Path $templateRoot "aspire\AppHost.csproj") -Destination (Join-Path $appHostDir "$ProjectName.AppHost.csproj")
     Copy-IfAbsent -Source (Join-Path $templateRoot "aspire\Program.cs") -Destination (Join-Path $appHostDir "Program.cs")
     Copy-IfAbsent -Source (Join-Path $templateRoot "aspire\Properties\launchSettings.json") -Destination (Join-Path $appHostDir "Properties\launchSettings.json")
-    Add-PackageVersion -PackageId "Aspire.Hosting.AppHost" -Version "13.6.0"
 
     # The AppHost has no testable logic; keep it out of the coverage metric. ci.yaml is
     # copied verbatim and never overwritten, so patch the target's copy idempotently.

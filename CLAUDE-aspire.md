@@ -13,7 +13,9 @@ belong in the consuming repo's `CLAUDE.md`.
   needs a stable URL.
 - The AppHost is exempt from the "register every project" rule: the Aspire SDK restore
   does not work for it in the solution-wide restore, so it is not added to the `.slnx`.
-- Pin `Aspire.AppHost.Sdk` and every `Aspire.Hosting.*` package to the same version, and
-  bump them together.
+- Pin `Aspire.AppHost.Sdk` and every `Aspire.Hosting.*` integration package to the same
+  version, and bump them together. Do not add a `PackageVersion` for
+  `Aspire.Hosting.AppHost`: the SDK references it implicitly and central pinning fails
+  restore with NU1009.
 - The AppHost is excluded from SonarCloud coverage (`**/<Name>.AppHost/**` in
   `SONAR_EXCLUSIONS`); it has no unit-testable logic.
