@@ -6,7 +6,7 @@
     Copies the starter files (build props, hooks, .editorconfig, .claude skills and
     commands) and the baseline CLAUDE conventions into a target repo, replacing the
     {{PROJECT_NAME}} placeholder. Existing files in the target are never overwritten;
-    they are reported and skipped. Optionally composes the DDD and Blazor UI modules.
+    they are reported and skipped. Optionally composes the DDD, Blazor UI and Aspire modules.
 
 .PARAMETER TargetDir
     Root of the repo to bootstrap. Must exist.
@@ -26,6 +26,13 @@
     module cross-references it for the outcome types editable-row actions call into. Also
     ensures the target's Directory.Packages.props pins bunit and the Blazor component
     packages (added if missing, even when the file already existed).
+
+.PARAMETER IncludeAspire
+    Also copy CLAUDE-aspire.md and import it from CLAUDE.md, scaffold a generic .NET Aspire
+    AppHost under src/<ProjectName>.AppHost (SDK project, launchSettings.json; no resource
+    wiring), and add <ProjectName>.AppHost to the starter ci.yaml SONAR_EXCLUSIONS. The SDK
+    implicitly references Aspire.Hosting.AppHost at its own version, so no package is pinned
+    for it (a central PackageVersion for it would fail restore with NU1009).
 
 .EXAMPLE
     .\Initialize-Project.ps1 -TargetDir C:\src\other\my-new-app -ProjectName MyNewApp -IncludeDdd
@@ -48,7 +55,8 @@ param(
     })]
     [string] $ProjectName,
     [switch] $IncludeDdd,
-    [switch] $IncludeBlazorUi
+    [switch] $IncludeBlazorUi,
+    [switch] $IncludeAspire
 )
 
 Set-StrictMode -Version Latest
@@ -343,10 +351,53 @@ if ($IncludeBlazorUi) {
     }
 }
 
+if ($IncludeAspire) {
+    Copy-IfAbsent -Source (Join-Path $templateRoot "CLAUDE-aspire.md") -Destination (Join-Path $TargetDir "CLAUDE-aspire.md")
+    $appHostDir = Join-Path $TargetDir "src\$ProjectName.AppHost"
+    Copy-IfAbsent -Source (Join-Path $templateRoot "aspire\AppHost.csproj") -Destination (Join-Path $appHostDir "$ProjectName.AppHost.csproj")
+    Copy-IfAbsent -Source (Join-Path $templateRoot "aspire\Program.cs") -Destination (Join-Path $appHostDir "Program.cs")
+    Copy-IfAbsent -Source (Join-Path $templateRoot "aspire\Properties\launchSettings.json") -Destination (Join-Path $appHostDir "Properties\launchSettings.json")
+
+    # The AppHost has no testable logic; keep it out of the coverage metric. ci.yaml is
+    # copied verbatim and never overwritten, so patch the target's copy idempotently.
+    $ciPath = Join-Path $TargetDir ".github\workflows\ci.yaml"
+    $glob = "**/$ProjectName.AppHost/**"
+    $anchor = "**/samples/**,"
+    $ciManual = "add '$glob' to SONAR_EXCLUSIONS manually"
+    if (-not (Test-Path $ciPath)) {
+        $skipped += "$ciPath ($ciManual)"
+    } else {
+        $ci = [System.IO.File]::ReadAllText($ciPath)
+        # Touch only the SONAR_EXCLUSIONS value (coverage); a glob mentioned elsewhere, or the
+        # same sequence inside SONAR_ANALYSIS_EXCLUSIONS, must neither suppress nor receive it.
+        $m = [regex]::Match($ci, '(?m)^(\s*SONAR_EXCLUSIONS:\s*")([^"\r\n]*)(")')
+        if (-not $m.Success) {
+            $skipped += "$ciPath (SONAR_EXCLUSIONS not found in the expected form; $ciManual)"
+        } elseif ($m.Groups[2].Value.Split(",") -contains $glob) {
+            # already excluded
+        } else {
+            $value = $m.Groups[2].Value
+            if ($value.Contains($anchor)) {
+                $value = $value.Replace($anchor, "$glob,$anchor")
+            } elseif ($value) {
+                $value = "$value,$glob"
+            } else {
+                $value = $glob
+            }
+            $ci = $ci.Substring(0, $m.Groups[2].Index) + $value + $ci.Substring($m.Groups[2].Index + $m.Groups[2].Length)
+            [System.IO.File]::WriteAllText($ciPath, $ci, (New-Object System.Text.UTF8Encoding($false)))
+            $copied += "$ciPath (added $glob to SONAR_EXCLUSIONS)"
+        }
+    }
+}
+
 # 4. CLAUDE.md that imports the baseline (and modules), plus a project section stub.
 $claudeMd = Join-Path $TargetDir "CLAUDE.md"
 if (Test-Path $claudeMd) {
     $skipped += "$claudeMd (add '@CLAUDE-baseline.md' import manually)"
+    if ($IncludeAspire -and -not ([System.IO.File]::ReadAllText($claudeMd).Contains("@CLAUDE-aspire.md"))) {
+        $skipped += "$claudeMd (add '@CLAUDE-aspire.md' import manually)"
+    }
 } else {
     $lines = @(
         "# $ProjectName conventions",
@@ -358,6 +409,7 @@ if (Test-Path $claudeMd) {
     )
     if ($IncludeDdd) { $lines += "@CLAUDE-domain-driven-design.md" }
     if ($IncludeBlazorUi) { $lines += "@CLAUDE-blazor-ui.md" }
+    if ($IncludeAspire) { $lines += "@CLAUDE-aspire.md" }
     $lines += @(
         "",
         "## What this is",
