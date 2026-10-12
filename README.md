@@ -68,7 +68,8 @@ dotnet tool restore
      (NU1009). Add `Aspire.Hosting.*` integrations and resources yourself.
 4. Creates `<ProjectName>.slnx` and the projects with the dotnet CLI:
    - `src/<ProjectName>` and `tests/<ProjectName>.Tests` by default.
-   - The layers and per-layer test projects with `-IncludeDdd`.
+   - The layers, per-layer test projects and `<ProjectName>.ArchitectureTests` with
+     `-IncludeDdd`.
    - `.Blazor` and `.Blazor.Tests` with `-IncludeBlazorUi`.
    - The AppHost, added to the solution, with `-IncludeAspire`.
 
@@ -123,7 +124,8 @@ Invoke-Pester -Path tests -Output Detailed
 Invoke-Pester -Path tests -FullNameFilter '*Aspire*' -Output Detailed
 ```
 
-Run these in `pwsh` (PowerShell 7+) or Windows PowerShell 5.1 with Pester 5 installed.
+PowerShell 7 (`pwsh`) is required to run the tests: the test helper launches the script
+through `pwsh`. The script itself remains Windows PowerShell 5.1 compatible.
 
 ## Updating conventions
 
