@@ -36,7 +36,9 @@ The script:
    `CLAUDE.md` that imports it via `@CLAUDE-baseline.md`, with TODO stubs for
    project-specific content.
 3. Optionally copies the DDD / Blazor UI modules and imports them too
-   (`-IncludeBlazorUi` implies `-IncludeDdd`). `-IncludeBlazorUi` also inserts
+   (`-IncludeBlazorUi` implies `-IncludeDdd`). `-IncludeDdd` also inserts `PackageVersion`
+   entries for `TngTech.ArchUnitNET` and `TngTech.ArchUnitNET.xUnitV3` (0.13.4) into the target's
+   `Directory.Packages.props`, for architecture tests. `-IncludeBlazorUi` also inserts
    `PackageVersion` entries for `bunit` (2.9.0) and `Microsoft.AspNetCore.Components.Web`,
    `...WebAssembly` and `...WebAssembly.DevServer` (10.0.10) into the target's
    `Directory.Packages.props` (each skipped if already pinned, and applied even when the

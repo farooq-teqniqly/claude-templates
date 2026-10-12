@@ -17,7 +17,9 @@
     with a letter or underscore.
 
 .PARAMETER IncludeDdd
-    Also copy CLAUDE-domain-driven-design.md and import it from CLAUDE.md.
+    Also copy CLAUDE-domain-driven-design.md and import it from CLAUDE.md. Also ensures the
+    target's Directory.Packages.props pins TngTech.ArchUnitNET and
+    TngTech.ArchUnitNET.xUnitV3 (added if missing, even when the file already existed).
 
 .PARAMETER IncludeBlazorUi
     Also copy CLAUDE-blazor-ui.md and import it from CLAUDE.md. Implies -IncludeDdd: the
@@ -216,7 +218,7 @@ function Add-PackageVersion {
         if ($existing -eq "") {
             $script:skipped += "$propsPath ($PackageId is declared without a Version; set it to $Version manually)"
         } elseif ($existing -ne $Version) {
-            $script:skipped += "$propsPath ($PackageId already pinned at $existing, left as is; -IncludeBlazorUi expects $Version)"
+            $script:skipped += "$propsPath ($PackageId already pinned at $existing, left as is; the included modules expect $Version)"
         }
         return
     }
@@ -324,6 +326,9 @@ if (Test-Path $baselineDest) {
 # 3. Optional modules.
 if ($IncludeDdd) {
     Copy-IfAbsent -Source (Join-Path $templateRoot "CLAUDE-domain-driven-design.md") -Destination (Join-Path $TargetDir "CLAUDE-domain-driven-design.md")
+    foreach ($id in "TngTech.ArchUnitNET", "TngTech.ArchUnitNET.xUnitV3") {
+        Add-PackageVersion -PackageId $id -Version "0.13.4"
+    }
 }
 if ($IncludeBlazorUi) {
     Copy-IfAbsent -Source (Join-Path $templateRoot "CLAUDE-blazor-ui.md") -Destination (Join-Path $TargetDir "CLAUDE-blazor-ui.md")
