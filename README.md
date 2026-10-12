@@ -5,6 +5,17 @@ reusable skills/commands, and starter build-infra files, extracted from the comm
 patterns across my repos (trakmark, SportsReferenceTools, dotnet-otel, pr-center, and
 others).
 
+## Table of contents
+
+- [Layout](#layout)
+- [Bootstrapping a new project](#bootstrapping-a-new-project)
+  - [What the script does](#what-the-script-does)
+  - [Required tooling](#required-tooling)
+  - [CI path allowlists](#ci-path-allowlists)
+  - [Post-bootstrap setup](#post-bootstrap-setup)
+- [Local development](#local-development)
+- [Updating conventions](#updating-conventions)
+
 ## Layout
 
 | Path | What it is |
@@ -29,7 +40,7 @@ cd <your-new-repo>
 dotnet tool restore
 ```
 
-The script:
+### What the script does
 
 1. Copies everything under `starter/` into the repo (existing files are skipped, never
    overwritten), replacing `{{PROJECT_NAME}}` in the files that carry it -- currently
@@ -37,29 +48,43 @@ The script:
 2. Writes `CLAUDE-baseline.md` (the baseline with `{{PROJECT_NAME}}` replaced) and a
    `CLAUDE.md` that imports it via `@CLAUDE-baseline.md`, with TODO stubs for
    project-specific content.
-3. Optionally copies the DDD / Blazor UI modules and imports them too
-   (`-IncludeBlazorUi` implies `-IncludeDdd`). `-IncludeDdd` also inserts `PackageVersion`
-   entries for `TngTech.ArchUnitNET` and `TngTech.ArchUnitNET.xUnitV3` (0.13.4) into the target's
-   `Directory.Packages.props`, for architecture tests. `-IncludeBlazorUi` also inserts
-   `PackageVersion` entries for `bunit` (2.9.0) and `Microsoft.AspNetCore.Components.Web`,
-   `...WebAssembly` and `...WebAssembly.DevServer` (10.0.10) into the target's
-   `Directory.Packages.props` (each skipped if already pinned, and applied even when the
-   file already existed).
-   `-IncludeAspire` copies `CLAUDE-aspire.md`, scaffolds `src/<ProjectName>.AppHost` from
-   `aspire/` (Aspire SDK 13.6.0), adds `**/<ProjectName>.AppHost/**` to the target `ci.yaml`'s
-   `SONAR_EXCLUSIONS`. The SDK supplies `Aspire.Hosting.AppHost` implicitly (do not pin it
-   centrally: NU1009). Add `Aspire.Hosting.*` integrations and resources yourself. Run the stack with
-   `dotnet run --project src/<ProjectName>.AppHost`.
-   The script also creates `<ProjectName>.slnx` and the projects with the dotnet CLI
-   (`src/<ProjectName>` + `tests/<ProjectName>.Tests`; the layers and per-layer test projects
-   with `-IncludeDdd`; `.Blazor` and `.Blazor.Tests` with `-IncludeBlazorUi`; the AppHost is
-   added to the solution with `-IncludeAspire`). Existing projects are never modified, but any
-   scaffold project missing from the solution is added on re-run. A project whose referenced project
-   is absent (e.g. its folder was skipped as non-empty) is skipped with a message. Every project
-   whose name ends in `Tests` gets the test stack from `Directory.Build.props` (by design). Needs the `dotnet` CLI on
-   PATH (otherwise this step is skipped with a warning).
-4. Sets `git config core.hooksPath .githooks` so the Conventional Commits, CSharpier,
+3. Applies the optional flags:
+   - `-IncludeDdd`: copies the DDD module and imports it. Inserts `PackageVersion` entries
+     for `TngTech.ArchUnitNET` and `TngTech.ArchUnitNET.xUnitV3` (0.13.4) into the target's
+     `Directory.Packages.props`, for architecture tests.
+   - `-IncludeBlazorUi`: copies the Blazor UI module and imports it; implies `-IncludeDdd`.
+     Inserts `PackageVersion` entries for `bunit` (2.9.0) and
+     `Microsoft.AspNetCore.Components.Web`, `...WebAssembly` and `...WebAssembly.DevServer`
+     (10.0.10) into the target's `Directory.Packages.props`.
+   - `-IncludeAspire`: copies `CLAUDE-aspire.md`, scaffolds `src/<ProjectName>.AppHost` from
+     `aspire/` (Aspire SDK 13.6.0), and adds `**/<ProjectName>.AppHost/**` to the target
+     `ci.yaml`'s `SONAR_EXCLUSIONS`. Run the stack with
+     `dotnet run --project src/<ProjectName>.AppHost`.
+
+   Notes:
+   - Each `PackageVersion` entry is skipped if already pinned, and is applied even when
+     `Directory.Packages.props` already existed.
+   - The Aspire SDK supplies `Aspire.Hosting.AppHost` implicitly; do not pin it centrally
+     (NU1009). Add `Aspire.Hosting.*` integrations and resources yourself.
+4. Creates `<ProjectName>.slnx` and the projects with the dotnet CLI:
+   - `src/<ProjectName>` and `tests/<ProjectName>.Tests` by default.
+   - The layers, per-layer test projects and `<ProjectName>.ArchitectureTests` with
+     `-IncludeDdd`.
+   - `.Blazor` and `.Blazor.Tests` with `-IncludeBlazorUi`.
+   - The AppHost, added to the solution, with `-IncludeAspire`.
+
+   Behavior:
+   - Existing projects are never modified, but any scaffold project missing from the
+     solution is added on re-run.
+   - A project whose referenced project is absent (e.g. its folder was skipped as
+     non-empty) is skipped with a message.
+   - Every project whose name ends in `Tests` gets the test stack from
+     `Directory.Build.props` (by design).
+   - Needs the `dotnet` CLI on `PATH`; otherwise this step is skipped with a warning.
+5. Sets `git config core.hooksPath .githooks` so the Conventional Commits, CSharpier,
    lint, and full-suite pre-push hooks fire.
+
+### Required tooling
 
 The hooks and the `workflow-lint` CI job need
 [actionlint](https://github.com/rhysd/actionlint/releases) and
@@ -67,16 +92,40 @@ The hooks and the `workflow-lint` CI job need
 binaries. Committing a workflow or shell script without them fails rather than silently
 skipping the lint, so document them in the new repo's README as required tooling.
 
+### CI path allowlists
+
 `ci.yaml`'s docs-only skip is an allowlist kept in two places (`on.push.paths` and the
 `changes` job filter), plus a third regex copy in `.githooks/pre-push`. In repos created
 from the starter, mark the `verify-path-allowlists-sync` job as a **required status check**
 on `main` (branch protection) so drift between the lists is blocked, not just flagged. When
 a new kind of build-affecting file is added, extend all three copies in the same PR.
 
+### Post-bootstrap setup
+
 After bootstrapping, `ci.yaml` still needs `SONAR_TOKEN` in repository secrets and a
 SonarCloud project whose key matches `SONAR_PROJECT_KEY` -- or delete the
 `sonarqube-analysis` job and drop the fork guard on the `Run tests` step so tests run for
 every PR.
+
+## Local development
+
+`Initialize-Project.ps1` is covered by Pester 5 tests in `tests/Initialize-Project.Tests.ps1`.
+They scaffold into temp directories and call the real dotnet CLI, so you need the .NET SDK
+version pinned in `starter/global.json` (10.0.300 or a later feature band) on `PATH`. CI runs them on Linux with Pester 5.7.1.
+
+```powershell
+# One-time: install Pester 5 (the Windows PowerShell 5.1 built-in is Pester 3 and won't work)
+Install-Module Pester -RequiredVersion 5.7.1 -Force -Scope CurrentUser -SkipPublisherCheck
+
+# From the repo root: run all tests
+Invoke-Pester -Path tests -Output Detailed
+
+# Run a single test by name (wildcards allowed)
+Invoke-Pester -Path tests -FullNameFilter '*Aspire*' -Output Detailed
+```
+
+PowerShell 7 (`pwsh`) is required to run the tests: the test helper launches the script
+through `pwsh`. The script itself remains Windows PowerShell 5.1 compatible.
 
 ## Updating conventions
 
