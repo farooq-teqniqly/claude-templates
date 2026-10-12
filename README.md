@@ -97,8 +97,9 @@ skipping the lint, so document them in the new repo's README as required tooling
 
 The `openspec-*` skills and `/opsx:*` commands shell out to the
 [OpenSpec](https://github.com/Fission-AI/OpenSpec) CLI (1.12.0 or newer), and the
-`openspec-archive-check` workflow expects changes to be archived with it. Install it once
-per machine (requires Node.js):
+`openspec-archive-check` workflow fails PRs that leave completed changes unarchived, so
+archive them with `/opsx:archive`. Install the CLI once per machine (requires Node.js 20.19
+or newer):
 
 ```powershell
 npm install -g @fission-ai/openspec@latest
@@ -106,7 +107,8 @@ openspec --version
 ```
 
 Then run `openspec init --tools claude` in the new repo if it has no `openspec/` directory
-yet.
+yet. Review the diff afterwards: a newer CLI than 1.12.0 may regenerate the starter's
+`.claude/` skills and commands.
 
 **Optional: custom schema.** OpenSpec's default schema works out of the box. If you prefer a
 leaner flow -- intent (GitHub milestone) -> specs -> tasks (GitHub issues), with no
