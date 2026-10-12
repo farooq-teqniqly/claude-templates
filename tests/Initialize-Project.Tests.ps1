@@ -1,0 +1,172 @@
+#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
+
+BeforeDiscovery {
+    $ddd = @{
+        Projects = @(
+            "src/Demo.Domain", "src/Demo.Application", "src/Demo.Infrastructure",
+            "tests/Demo.Domain.Tests", "tests/Demo.Application.Tests",
+            "tests/Demo.Infrastructure.Tests", "tests/Demo.ArchitectureTests"
+        )
+        References = @{
+            "src/Demo.Application" = @("Demo.Domain")
+            "src/Demo.Infrastructure" = @("Demo.Application")
+            "tests/Demo.Domain.Tests" = @("Demo.Domain")
+            "tests/Demo.Application.Tests" = @("Demo.Application")
+            "tests/Demo.Infrastructure.Tests" = @("Demo.Infrastructure")
+            "tests/Demo.ArchitectureTests" = @("Demo.Domain", "Demo.Application", "Demo.Infrastructure")
+        }
+        Pins = @("TngTech.ArchUnitNET", "TngTech.ArchUnitNET.xUnitV3")
+    }
+    $blazor = @{
+        Projects = @("src/Demo.Blazor", "tests/Demo.Blazor.Tests")
+        References = @{
+            "src/Demo.Blazor" = @("Demo.Application")
+            "tests/Demo.Blazor.Tests" = @("Demo.Blazor")
+        }
+        Pins = @("bunit", "Microsoft.AspNetCore.Components.WebAssembly")
+    }
+    $aspire = @{ Projects = @("src/Demo.AppHost"); References = @{}; Pins = @() }
+    $none = @{
+        Projects = @("src/Demo", "tests/Demo.Tests")
+        References = @{ "tests/Demo.Tests" = @("Demo") }
+        Pins = @()
+    }
+
+    function Merge-Layout($parts) {
+        $merged = @{ Projects = @(); References = @{}; Pins = @() }
+        foreach ($p in $parts) {
+            $merged.Projects += $p.Projects
+            $merged.Pins += $p.Pins
+            foreach ($k in $p.References.Keys) { $merged.References[$k] = $p.References[$k] }
+        }
+        $merged
+    }
+
+    # One row per flag permutation; a new flag only needs one more row.
+    $permutations = @(
+        @{ Name = "no flags"; Flags = @(); Layout = $none }
+        @{ Name = "-IncludeDdd"; Flags = @("-IncludeDdd"); Layout = $ddd }
+        @{ Name = "-IncludeBlazorUi"; Flags = @("-IncludeBlazorUi"); Layout = (Merge-Layout @($ddd, $blazor)) }
+        @{ Name = "-IncludeAspire"; Flags = @("-IncludeAspire"); Layout = (Merge-Layout @($none, $aspire)) }
+        @{ Name = "-IncludeDdd -IncludeAspire"; Flags = @("-IncludeDdd", "-IncludeAspire"); Layout = (Merge-Layout @($ddd, $aspire)) }
+        @{ Name = "all flags"; Flags = @("-IncludeDdd", "-IncludeBlazorUi", "-IncludeAspire"); Layout = (Merge-Layout @($ddd, $blazor, $aspire)) }
+    )
+}
+
+BeforeAll {
+    $script:ScriptPath = Join-Path (Split-Path $PSScriptRoot -Parent) "Initialize-Project.ps1"
+
+    function Invoke-Init([string] $Dir, [string[]] $Flags) {
+        # Child process: the script calls `exit` on bad input and mutates the location.
+        $initArgs = @("-NoProfile", "-File", $script:ScriptPath, "-TargetDir", $Dir, "-ProjectName", "Demo") + $Flags
+        $output = & pwsh @initArgs 2>&1 | Out-String
+        [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
+    }
+
+    # Content hash of every file outside bin/obj, to prove a re-run changes nothing.
+    function Get-Snapshot([string] $Dir) {
+        Get-ChildItem $Dir -Recurse -File -Force |
+            Where-Object { $_.FullName -notmatch '[\\/](bin|obj|\.git)[\\/]' } |
+            Sort-Object FullName |
+            ForEach-Object { "{0}|{1}" -f $_.FullName.Substring($Dir.Length), (Get-FileHash $_.FullName).Hash }
+    }
+
+    function New-TempDir {
+        $d = Join-Path ([System.IO.Path]::GetTempPath()) ("init-" + [guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Path $d | Out-Null
+        (Resolve-Path $d).Path
+    }
+}
+
+Describe "Initialize-Project.ps1 with <Name>" -ForEach $permutations {
+    BeforeAll {
+        $script:dir = New-TempDir
+        $script:first = Invoke-Init $script:dir $Flags
+        $script:snapshot = Get-Snapshot $script:dir
+        $script:second = Invoke-Init $script:dir $Flags
+        $script:slnx = [xml](Get-Content (Join-Path $script:dir "Demo.slnx") -Raw)
+        $script:props = Get-Content (Join-Path $script:dir "Directory.Packages.props") -Raw
+    }
+    AfterAll { Remove-Item $script:dir -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It "exits successfully" {
+        $script:first.ExitCode | Should -Be 0
+    }
+
+    It "creates <_> and lists it in the .slnx" -ForEach $Layout.Projects {
+        $name = Split-Path $_ -Leaf
+        (Join-Path $script:dir "$_/$name.csproj") | Should -Exist
+        $paths = @($script:slnx.SelectNodes("//Project") | ForEach-Object { $_.GetAttribute("Path") })
+        $paths | Should -Contain "$_/$name.csproj"
+    }
+
+    It "references the expected projects from <_>" -ForEach @($Layout.References.Keys) -AllowNullOrEmptyForEach {
+        $name = Split-Path $_ -Leaf
+        $proj = [xml](Get-Content (Join-Path $script:dir "$_/$name.csproj") -Raw)
+        $refs = @($proj.SelectNodes("//ProjectReference") | ForEach-Object { ($_.GetAttribute("Include") -split '[\\/]')[-1] })
+        $refs | Should -Be @($Layout.References[$_] | ForEach-Object { "$_.csproj" })
+    }
+
+    It "pins <_> in Directory.Packages.props" -ForEach $Layout.Pins -AllowNullOrEmptyForEach {
+        $script:props | Should -Match ([regex]::Escape("Include=`"$_`""))
+    }
+
+    It "leaves no Version attribute on any PackageReference" {
+        $withVersion = Get-ChildItem $script:dir -Recurse -Filter *.csproj |
+            Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' } |
+            Where-Object { ([xml](Get-Content $_.FullName -Raw)).SelectNodes("//PackageReference[@Version]").Count -gt 0 }
+        @($withVersion) | Should -BeNullOrEmpty
+    }
+
+    It "restores and builds without errors or NuGet CPM warnings" {
+        $out = & dotnet build (Join-Path $script:dir "Demo.slnx") 2>&1 | Out-String
+        $LASTEXITCODE | Should -Be 0 -Because $out
+        $out | Should -Not -Match "NU1008|NU1009|NU1506"
+    }
+
+    It "makes no changes on a second run and reports what was skipped" {
+        $script:second.ExitCode | Should -Be 0
+        $script:second.Output | Should -Match "Copied 0 file"
+        $script:second.Output | Should -Match "Skipped \d+ existing"
+        # The snapshot excludes bin/obj, so the build above does not disturb it.
+        (Get-Snapshot $script:dir) | Should -Be $script:snapshot
+    }
+}
+
+Describe "Initialize-Project.ps1 with pre-existing files" {
+    BeforeAll {
+        $script:dir = New-TempDir
+        # Valid minimal content, so dotnet can still add the existing project to the solution
+        # and reference it; a marker comment proves the file was not rewritten.
+        $script:existing = @{
+            "Demo.slnx" = "<Solution><!-- mine --></Solution>"
+            "CLAUDE.md" = "mine`n"
+            "Directory.Build.props" = "<Project><!-- mine --></Project>"
+            "src/Demo/Demo.csproj" = "<Project Sdk=`"Microsoft.NET.Sdk`"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><!-- mine --></Project>"
+        }
+        foreach ($rel in $script:existing.Keys) {
+            $path = Join-Path $script:dir $rel
+            New-Item -ItemType Directory -Path (Split-Path $path) -Force | Out-Null
+            Set-Content $path $script:existing[$rel] -NoNewline
+        }
+        $script:result = Invoke-Init $script:dir @()
+    }
+    AfterAll { Remove-Item $script:dir -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It "exits successfully" {
+        $script:result.ExitCode | Should -Be 0 -Because $script:result.Output
+    }
+
+    It "never overwrites <Rel> and reports it as skipped" -ForEach @(
+        @{ Rel = "Demo.slnx" }, @{ Rel = "CLAUDE.md" }, @{ Rel = "Directory.Build.props" }, @{ Rel = "src/Demo/Demo.csproj" }
+    ) {
+        $content = Get-Content (Join-Path $script:dir $Rel) -Raw
+        if ($Rel -eq "Demo.slnx") {
+            # Only the new project entries may be added to an existing solution.
+            $content | Should -Match "mine"
+        } else {
+            $content | Should -Be $script:existing[$Rel]
+        }
+        $script:result.Output | Should -Match ([regex]::Escape((Split-Path $Rel -Leaf)))
+    }
+}
