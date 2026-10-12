@@ -369,14 +369,25 @@ if ($IncludeAspire) {
         $skipped += "$ciPath ($ciManual)"
     } else {
         $ci = [System.IO.File]::ReadAllText($ciPath)
-        if ($ci.Contains($glob)) {
+        # Touch only the SONAR_EXCLUSIONS value (coverage); a glob mentioned elsewhere, or the
+        # same sequence inside SONAR_ANALYSIS_EXCLUSIONS, must neither suppress nor receive it.
+        $m = [regex]::Match($ci, '(?m)^(\s*SONAR_EXCLUSIONS:\s*")([^"\r\n]*)(")')
+        if (-not $m.Success) {
+            $skipped += "$ciPath (SONAR_EXCLUSIONS not found in the expected form; $ciManual)"
+        } elseif ($m.Groups[2].Value.Split(",") -contains $glob) {
             # already excluded
-        } elseif ($ci.Contains($anchor)) {
-            $ci = $ci.Replace($anchor, "$glob,$anchor")
+        } else {
+            $value = $m.Groups[2].Value
+            if ($value.Contains($anchor)) {
+                $value = $value.Replace($anchor, "$glob,$anchor")
+            } elseif ($value) {
+                $value = "$value,$glob"
+            } else {
+                $value = $glob
+            }
+            $ci = $ci.Substring(0, $m.Groups[2].Index) + $value + $ci.Substring($m.Groups[2].Index + $m.Groups[2].Length)
             [System.IO.File]::WriteAllText($ciPath, $ci, (New-Object System.Text.UTF8Encoding($false)))
             $copied += "$ciPath (added $glob to SONAR_EXCLUSIONS)"
-        } else {
-            $skipped += "$ciPath (SONAR_EXCLUSIONS not found in the expected form; $ciManual)"
         }
     }
 }
@@ -385,6 +396,9 @@ if ($IncludeAspire) {
 $claudeMd = Join-Path $TargetDir "CLAUDE.md"
 if (Test-Path $claudeMd) {
     $skipped += "$claudeMd (add '@CLAUDE-baseline.md' import manually)"
+    if ($IncludeAspire -and -not ([System.IO.File]::ReadAllText($claudeMd).Contains("@CLAUDE-aspire.md"))) {
+        $skipped += "$claudeMd (add '@CLAUDE-aspire.md' import manually)"
+    }
 } else {
     $lines = @(
         "# $ProjectName conventions",
