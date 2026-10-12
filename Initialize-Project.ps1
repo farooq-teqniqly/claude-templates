@@ -34,6 +34,14 @@
     implicitly references Aspire.Hosting.AppHost at its own version, so no package is pinned
     for it (a central PackageVersion for it would fail restore with NU1009).
 
+.NOTES
+    Also scaffolds <ProjectName>.slnx and the projects with the dotnet CLI: src/<ProjectName> and
+    tests/<ProjectName>.Tests by default; with -IncludeDdd the Domain/Application/Infrastructure
+    layers, a .Tests project per layer and <ProjectName>.ArchitectureTests; with -IncludeBlazorUi
+    <ProjectName>.Blazor and <ProjectName>.Blazor.Tests; with -IncludeAspire the AppHost is added
+    to the solution. Projects that already exist are skipped, and PackageReference items never
+    carry a Version (Central Package Management).
+
 .EXAMPLE
     .\Initialize-Project.ps1 -TargetDir C:\src\other\my-new-app -ProjectName MyNewApp -IncludeDdd
 #>
@@ -314,9 +322,76 @@ function Add-PackageVersion {
     $script:copied += "$propsPath (added $PackageId $Version)"
 }
 
+# Scaffolding uses the plain dotnet CLI so it is deterministic and needs no Claude/skill
+# plugins. Every project is created only when its .csproj is absent, so re-runs are no-ops
+# and existing projects are never modified.
+function Invoke-Dotnet {
+    param([string[]] $Arguments)
+    $output = & dotnet @Arguments 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "dotnet $($Arguments -join ' ') failed (exit $LASTEXITCODE):`n$($output -join "`n")"
+    }
+}
+
+# Versions come only from Directory.Packages.props (CPM). Templates such as blazorwasm emit
+# versioned PackageReference items, which fail restore with NU1008, so strip the attribute.
+function Remove-PackageReferenceVersion {
+    param([string] $ProjectPath)
+    $doc = New-Object System.Xml.XmlDocument
+    $doc.PreserveWhitespace = $true
+    $doc.Load($ProjectPath)
+    $changed = $false
+    foreach ($node in @($doc.SelectNodes("//PackageReference[@Version]"))) {
+        $node.RemoveAttribute("Version")
+        $changed = $true
+    }
+    if ($changed) { $doc.Save($ProjectPath) }
+}
+
+function Add-PackageReference {
+    param([string] $ProjectPath, [string[]] $PackageIds)
+    $doc = New-Object System.Xml.XmlDocument
+    $doc.PreserveWhitespace = $false
+    $doc.Load($ProjectPath)
+    $group = $doc.CreateElement("ItemGroup")
+    foreach ($id in $PackageIds) {
+        $ref = $doc.CreateElement("PackageReference")
+        $ref.SetAttribute("Include", $id)
+        [void]$group.AppendChild($ref)
+    }
+    [void]$doc.DocumentElement.AppendChild($group)
+    $doc.Save($ProjectPath)
+}
+
+# Creates <Dir>/<Name>/<Name>.csproj from a dotnet template. Returns the csproj path when it
+# was created, $null when it already existed (reported as skipped).
+function New-ScaffoldProject {
+    param([string] $Template, [string] $Name, [string] $Folder, [string[]] $PackageIds = @())
+    $dir = Join-Path $TargetDir "$Folder/$Name"
+    $csproj = Join-Path $dir "$Name.csproj"
+    if (Test-Path $csproj) {
+        $script:skipped += $csproj
+        $script:members += "$Folder/$Name/$Name.csproj"
+        return $null
+    }
+    if ((Test-Path $dir) -and (Get-ChildItem $dir -Force | Select-Object -First 1)) {
+        # dotnet new refuses to write into a non-empty folder; leave user content alone.
+        $script:skipped += "$dir (folder not empty and has no $Name.csproj; scaffold it manually)"
+        return $null
+    }
+    Invoke-Dotnet @("new", $Template, "-n", $Name, "-o", $dir, "--no-restore")
+    $class1 = Join-Path $dir "Class1.cs"
+    if (Test-Path $class1) { Remove-Item $class1 }
+    Remove-PackageReferenceVersion -ProjectPath $csproj
+    if ($PackageIds.Count -gt 0) { Add-PackageReference -ProjectPath $csproj -PackageIds $PackageIds }
+    $script:copied += $csproj
+    $script:members += "$Folder/$Name/$Name.csproj"
+    return $csproj
+}
+
 # 1. Starter files (build props, hooks, editorconfig, .claude payload).
 Get-ChildItem -Path $starter -Recurse -File -Force | ForEach-Object {
-    $relative = $_.FullName.Substring($starter.Length).TrimStart("\")
+    $relative = $_.FullName.Substring($starter.Length).TrimStart("\", "/")
     Copy-IfAbsent -Source $_.FullName -Destination (Join-Path $TargetDir $relative)
 }
 
@@ -353,14 +428,14 @@ if ($IncludeBlazorUi) {
 
 if ($IncludeAspire) {
     Copy-IfAbsent -Source (Join-Path $templateRoot "CLAUDE-aspire.md") -Destination (Join-Path $TargetDir "CLAUDE-aspire.md")
-    $appHostDir = Join-Path $TargetDir "src\$ProjectName.AppHost"
-    Copy-IfAbsent -Source (Join-Path $templateRoot "aspire\AppHost.csproj") -Destination (Join-Path $appHostDir "$ProjectName.AppHost.csproj")
-    Copy-IfAbsent -Source (Join-Path $templateRoot "aspire\Program.cs") -Destination (Join-Path $appHostDir "Program.cs")
-    Copy-IfAbsent -Source (Join-Path $templateRoot "aspire\Properties\launchSettings.json") -Destination (Join-Path $appHostDir "Properties\launchSettings.json")
+    $appHostDir = Join-Path $TargetDir "src/$ProjectName.AppHost"
+    Copy-IfAbsent -Source (Join-Path $templateRoot "aspire/AppHost.csproj") -Destination (Join-Path $appHostDir "$ProjectName.AppHost.csproj")
+    Copy-IfAbsent -Source (Join-Path $templateRoot "aspire/Program.cs") -Destination (Join-Path $appHostDir "Program.cs")
+    Copy-IfAbsent -Source (Join-Path $templateRoot "aspire/Properties/launchSettings.json") -Destination (Join-Path $appHostDir "Properties/launchSettings.json")
 
     # The AppHost has no testable logic; keep it out of the coverage metric. ci.yaml is
     # copied verbatim and never overwritten, so patch the target's copy idempotently.
-    $ciPath = Join-Path $TargetDir ".github\workflows\ci.yaml"
+    $ciPath = Join-Path $TargetDir ".github/workflows/ci.yaml"
     $glob = "**/$ProjectName.AppHost/**"
     $anchor = "**/samples/**,"
     $ciManual = "add '$glob' to SONAR_EXCLUSIONS manually"
@@ -388,6 +463,80 @@ if ($IncludeAspire) {
             [System.IO.File]::WriteAllText($ciPath, $ci, (New-Object System.Text.UTF8Encoding($false)))
             $copied += "$ciPath (added $glob to SONAR_EXCLUSIONS)"
         }
+    }
+}
+
+# 3b. Solution, projects, solution membership and project references (dotnet CLI).
+$dotnetScaffolded = $false
+if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+    $skipped += "solution and projects (dotnet CLI not found; scaffold them manually)"
+    Write-Warning "dotnet CLI not found: no solution or projects were created."
+} else {
+    $dotnetScaffolded = $true
+    # Run from the target so its pinned global.json (not the caller's cwd) selects the SDK.
+    Push-Location $TargetDir
+    try {
+        $slnx = Join-Path $TargetDir "$ProjectName.slnx"
+        if (Test-Path $slnx) {
+            $skipped += $slnx
+        } else {
+            Invoke-Dotnet @("new", "sln", "--format", "slnx", "-n", $ProjectName, "-o", $TargetDir)
+            $copied += $slnx
+        }
+
+        # Relative csproj paths of every scaffold project, created or already present; any
+        # not yet in the solution are added at the end, so a re-run repairs membership.
+        $members = @()
+        function New-SolutionProject {
+            param([string] $Template, [string] $Name, [string] $Folder, [string[]] $References = @(), [string[]] $PackageIds = @())
+            # A referenced project that is absent (e.g. its folder was skipped as non-empty)
+            # would make `dotnet add reference` abort the run; skip this project instead.
+            $ownCsproj = Join-Path $TargetDir "$Folder/$Name/$Name.csproj"
+            if (-not (Test-Path $ownCsproj)) {
+                $absent = @($References | Where-Object { -not (Test-Path (Join-Path $TargetDir "src/$_/$_.csproj")) })
+                if ($absent.Count -gt 0) {
+                    $script:skipped += "$Folder/$Name (not created: referenced project(s) missing: $($absent -join ', '))"
+                    return
+                }
+            }
+            $csproj = New-ScaffoldProject -Template $Template -Name $Name -Folder $Folder -PackageIds $PackageIds
+            if ($csproj) {
+                foreach ($ref in $References) {
+                    Invoke-Dotnet @("add", $csproj, "reference", (Join-Path $TargetDir "src/$ref/$ref.csproj"))
+                }
+            }
+        }
+
+        $p = $ProjectName
+        if ($IncludeDdd) {
+            New-SolutionProject classlib "$p.Domain" src
+            New-SolutionProject classlib "$p.Application" src @("$p.Domain")
+            New-SolutionProject classlib "$p.Infrastructure" src @("$p.Application")
+            New-SolutionProject classlib "$p.Domain.Tests" tests @("$p.Domain")
+            New-SolutionProject classlib "$p.Application.Tests" tests @("$p.Application")
+            New-SolutionProject classlib "$p.Infrastructure.Tests" tests @("$p.Infrastructure")
+            New-SolutionProject classlib "$p.ArchitectureTests" tests @("$p.Domain", "$p.Application", "$p.Infrastructure") @("TngTech.ArchUnitNET", "TngTech.ArchUnitNET.xUnitV3")
+        } else {
+            New-SolutionProject classlib $p src
+            New-SolutionProject classlib "$p.Tests" tests @($p)
+        }
+        if ($IncludeBlazorUi) {
+            New-SolutionProject blazorwasm "$p.Blazor" src @("$p.Application")
+            New-SolutionProject classlib "$p.Blazor.Tests" tests @("$p.Blazor") @("bunit")
+        }
+        if ($IncludeAspire -and (Test-Path (Join-Path $TargetDir "src/$p.AppHost/$p.AppHost.csproj"))) {
+            $members += "src/$p.AppHost/$p.AppHost.csproj"
+        }
+
+        $listed = & dotnet sln $slnx list 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "dotnet sln list failed (exit $LASTEXITCODE):`n$($listed -join "`n")" }
+        $listed = @($listed | ForEach-Object { ("$_".Replace([char]92, '/')).Trim() })
+        $missing = @($members | Where-Object { $listed -notcontains $_ } | ForEach-Object { Join-Path $TargetDir $_ })
+        if ($missing.Count -gt 0) {
+            Invoke-Dotnet (@("sln", $slnx, "add") + $missing)
+        }
+    } finally {
+        Pop-Location
     }
 }
 
@@ -438,4 +587,5 @@ if ($skipped.Count -gt 0) {
     $skipped | ForEach-Object { Write-Host "  = $_" }
 }
 Write-Host ""
-Write-Host "Next: fill in the TODO sections in CLAUDE.md, then run 'dotnet tool restore'."
+$buildHint = if ($dotnetScaffolded) { ", then 'dotnet build $ProjectName.slnx'" } else { "" }
+Write-Host "Next: fill in the TODO sections in CLAUDE.md, run 'dotnet tool restore'$buildHint."

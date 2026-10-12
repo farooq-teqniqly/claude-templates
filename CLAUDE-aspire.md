@@ -11,8 +11,8 @@ belong in the consuming repo's `CLAUDE.md`.
 - Keep ports fixed (in `launchSettings.json` and resource definitions). Aspire-assigned
   ports and injected env vars must never reach the browser; anything the browser calls
   needs a stable URL.
-- The AppHost is exempt from the "register every project" rule: the Aspire SDK restore
-  does not work for it in the solution-wide restore, so it is not added to the `.slnx`.
+- `Initialize-Project.ps1 -IncludeAspire` adds the AppHost to the `.slnx` like every other
+  project, and the solution-wide restore and build succeed with it.
 - Pin `Aspire.AppHost.Sdk` and every `Aspire.Hosting.*` integration package to the same
   version, and bump them together. Do not add a `PackageVersion` for
   `Aspire.Hosting.AppHost`: the SDK references it implicitly and central pinning fails

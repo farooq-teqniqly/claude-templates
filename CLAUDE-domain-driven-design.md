@@ -103,6 +103,4 @@ Before accepting AI-generated model code, verify:
 
 Layering and dependency rules should be enforced by architecture tests, not review alone. Use
 ArchUnitNET (`TngTech.ArchUnitNET`, `TngTech.ArchUnitNET.xUnitV3`; pinned in
-`Directory.Packages.props` by the starter script when that file exists) in a `<ProjectName>.ArchitectureTests` project. `Initialize-Project.ps1 -IncludeDdd` only adds the
-package pins; it does not scaffold this project, so create it manually and reference the packages
-without a `Version` attribute (central package management).
+`Directory.Packages.props` by the starter script when that file exists) in a `<ProjectName>.ArchitectureTests` project. `Initialize-Project.ps1 -IncludeDdd` scaffolds this project (referencing the layer projects, packages without a `Version` attribute per central package management) and pins the packages.
