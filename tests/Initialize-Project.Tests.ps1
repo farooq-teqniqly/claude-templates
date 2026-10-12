@@ -100,15 +100,21 @@ Describe "Initialize-Project.ps1 with <Name>" -ForEach $permutations {
         $paths | Should -Contain "$_/$name.csproj"
     }
 
-    It "references the expected projects from <_>" -ForEach @($Layout.References.Keys) -AllowNullOrEmptyForEach {
-        $name = Split-Path $_ -Leaf
-        $proj = [xml](Get-Content (Join-Path $script:dir "$_/$name.csproj") -Raw)
-        $refs = @($proj.SelectNodes("//ProjectReference") | ForEach-Object { ($_.GetAttribute("Include") -split '[\\/]')[-1] })
-        $refs | Should -Be @($Layout.References[$_] | ForEach-Object { "$_.csproj" })
+    # One It per permutation (no -ForEach over possibly-empty collections: Pester 5.7.1 has no
+    # -AllowNullOrEmptyForEach and fails discovery on an empty -ForEach).
+    It "references exactly the expected projects" {
+        foreach ($key in $Layout.References.Keys) {
+            $name = Split-Path $key -Leaf
+            $proj = [xml](Get-Content (Join-Path $script:dir "$key/$name.csproj") -Raw)
+            $refs = @($proj.SelectNodes("//ProjectReference") | ForEach-Object { ($_.GetAttribute("Include") -split '[\\/]')[-1] })
+            $refs | Should -Be @($Layout.References[$key] | ForEach-Object { "$_.csproj" }) -Because $key
+        }
     }
 
-    It "pins <_> in Directory.Packages.props" -ForEach $Layout.Pins -AllowNullOrEmptyForEach {
-        $script:props | Should -Match ([regex]::Escape("Include=`"$_`""))
+    It "pins the expected packages in Directory.Packages.props" {
+        foreach ($pin in $Layout.Pins) {
+            $script:props | Should -Match ([regex]::Escape("Include=`"$pin`"")) -Because $pin
+        }
     }
 
     It "leaves no Version attribute on any PackageReference" {
@@ -203,5 +209,22 @@ Describe "Initialize-Project.ps1 repairs and edge cases" {
     It "skips a non-empty folder without a csproj and leaves it untouched" {
         $script:rerun.Output | Should -Match "folder not empty"
         (Get-Content (Join-Path $script:dir "tests/Demo.Infrastructure.Tests/notes.txt") -Raw) | Should -Be "mine"
+    }
+}
+
+Describe "Initialize-Project.ps1 with a skipped referenced project" {
+    BeforeAll {
+        $script:dir = New-TempDir
+        # A non-empty src/Demo folder with no csproj is skipped, so Demo.Tests has nothing to reference.
+        New-Item -ItemType Directory -Path (Join-Path $script:dir "src/Demo") -Force | Out-Null
+        Set-Content (Join-Path $script:dir "src/Demo/notes.txt") "mine" -NoNewline
+        $script:result = Invoke-Init $script:dir @()
+    }
+    AfterAll { Remove-Item $script:dir -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It "does not abort and reports the dependent as skipped" {
+        $script:result.ExitCode | Should -Be 0 -Because $script:result.Output
+        $script:result.Output | Should -Match "referenced project\(s\) missing"
+        (Join-Path $script:dir "tests/Demo.Tests/Demo.Tests.csproj") | Should -Not -Exist
     }
 }

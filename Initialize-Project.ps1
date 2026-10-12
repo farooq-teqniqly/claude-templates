@@ -489,6 +489,16 @@ if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
         $members = @()
         function New-SolutionProject {
             param([string] $Template, [string] $Name, [string] $Folder, [string[]] $References = @(), [string[]] $PackageIds = @())
+            # A referenced project that is absent (e.g. its folder was skipped as non-empty)
+            # would make `dotnet add reference` abort the run; skip this project instead.
+            $ownCsproj = Join-Path $TargetDir "$Folder/$Name/$Name.csproj"
+            if (-not (Test-Path $ownCsproj)) {
+                $absent = @($References | Where-Object { -not (Test-Path (Join-Path $TargetDir "src/$_/$_.csproj")) })
+                if ($absent.Count -gt 0) {
+                    $script:skipped += "$Folder/$Name (not created: referenced project(s) missing: $($absent -join ', '))"
+                    return
+                }
+            }
             $csproj = New-ScaffoldProject -Template $Template -Name $Name -Folder $Folder -PackageIds $PackageIds
             if ($csproj) {
                 foreach ($ref in $References) {
