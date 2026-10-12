@@ -11,6 +11,7 @@ others).
 - [Bootstrapping a new project](#bootstrapping-a-new-project)
   - [What the script does](#what-the-script-does)
   - [Required tooling](#required-tooling)
+  - [OpenSpec CLI](#openspec-cli)
   - [CI path allowlists](#ci-path-allowlists)
   - [Post-bootstrap setup](#post-bootstrap-setup)
 - [Local development](#local-development)
@@ -91,6 +92,30 @@ The hooks and the `workflow-lint` CI job need
 [ShellCheck](https://github.com/koalaman/shellcheck/releases) on `PATH` -- both are single
 binaries. Committing a workflow or shell script without them fails rather than silently
 skipping the lint, so document them in the new repo's README as required tooling.
+
+### OpenSpec CLI
+
+The `openspec-*` skills and `/opsx:*` commands shell out to the
+[OpenSpec](https://github.com/Fission-AI/OpenSpec) CLI (1.12.0 or newer), and the
+`openspec-archive-check` workflow fails PRs that leave completed changes unarchived, so
+archive them with `/opsx:archive`. Install the CLI once per machine (requires Node.js 20.19
+or newer):
+
+```powershell
+npm install -g @fission-ai/openspec@latest
+openspec --version
+```
+
+Then run `openspec init --tools claude` in the new repo if it has no `openspec/` directory
+yet. Review the diff afterwards: a newer CLI than 1.12.0 may regenerate the starter's
+`.claude/` skills and commands.
+
+**Optional: custom schema.** OpenSpec's default schema works out of the box. If you prefer a
+leaner flow -- intent (GitHub milestone) -> specs -> tasks (GitHub issues), with no
+proposal/design artifacts -- see
+[teqniqly-openspec-schemas](https://github.com/farooq-teqniqly/teqniqly-openspec-schemas)
+(private) for the `teqniqly-express` schema and its install steps. It is a suggestion, not a
+requirement; nothing in the starter depends on it.
 
 ### CI path allowlists
 
