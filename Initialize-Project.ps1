@@ -716,13 +716,16 @@ if ($Stack -ne "dotnet") {
         # (possibly hand-edited) AppHost or Program.cs is never rewritten.
         $appHostProj = Join-Path $TargetDir "src/$p.AppHost/$p.AppHost.csproj"
         $blazorProj = Join-Path $TargetDir "src/$p.Blazor/$p.Blazor.csproj"
-        if ($IncludeAspire -and $IncludeBlazorUi -and ($copied -contains $appHostProj) -and ($copied -contains $blazorProj)) {
+        $programPath = Join-Path $TargetDir "src/$p.AppHost/Program.cs"
+        # Aspire names the generated Projects.* type after the project with every
+        # non-identifier character replaced by an underscore.
+        $projectType = "$p.Blazor" -replace '[^A-Za-z0-9_]', '_'
+        if ($projectType -match '^[0-9]') { $projectType = "_$projectType" }
+        if ($IncludeAspire -and $IncludeBlazorUi -and ($copied -contains $appHostProj) -and ($copied -contains $blazorProj) -and -not ($copied -contains $programPath)) {
+            # Program.cs pre-existed: leave the AppHost entirely alone rather than half-wire it.
+            $skipped += "$appHostProj (Blazor not wired: existing Program.cs; add a reference to $p.Blazor and builder.AddProject<Projects.$projectType>(`"blazor`") manually)"
+        } elseif ($IncludeAspire -and $IncludeBlazorUi -and ($copied -contains $appHostProj) -and ($copied -contains $blazorProj)) {
             Invoke-Dotnet @("add", $appHostProj, "reference", $blazorProj)
-            # Aspire names the generated Projects.* type after the project with every
-            # non-identifier character replaced by an underscore.
-            $projectType = "$p.Blazor" -replace '[^A-Za-z0-9_]', '_'
-            if ($projectType -match '^[0-9]') { $projectType = "_$projectType" }
-            $programPath = Join-Path $TargetDir "src/$p.AppHost/Program.cs"
             $program = [System.IO.File]::ReadAllText($programPath)
             $anchor = "// Add project resources here"
             $anchorLine = [regex]::Match($program, '(?m)^' + [regex]::Escape($anchor) + '[^\r\n]*')

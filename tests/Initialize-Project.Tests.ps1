@@ -212,6 +212,25 @@ Describe "Initialize-Project.ps1 -IncludeAspire alone leaves the AppHost unwired
     }
 }
 
+Describe "Initialize-Project.ps1 with a pre-existing AppHost Program.cs and -IncludeBlazorUi" {
+    BeforeAll {
+        $script:dir = New-TempDir
+        $appHost = Join-Path $script:dir "src/Demo.AppHost"
+        New-Item -ItemType Directory -Path $appHost -Force | Out-Null
+        $script:custom = "// Add project resources here`nbuilder.AddProject<Projects.Other>(`"other`");`n"
+        [System.IO.File]::WriteAllText((Join-Path $appHost "Program.cs"), $script:custom)
+        $script:run = Invoke-Init $script:dir @("-IncludeBlazorUi", "-IncludeAspire")
+    }
+    AfterAll { Remove-Item $script:dir -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It "leaves Program.cs and the new AppHost project unwired and reports it" {
+        $script:run.ExitCode | Should -Be 0 -Because $script:run.Output
+        [System.IO.File]::ReadAllText((Join-Path $script:dir "src/Demo.AppHost/Program.cs")) | Should -Be $script:custom
+        (Get-Content (Join-Path $script:dir "src/Demo.AppHost/Demo.AppHost.csproj") -Raw) | Should -Not -Match "ProjectReference"
+        $script:run.Output | Should -Match "Blazor not wired"
+    }
+}
+
 Describe "Initialize-Project.ps1 with a pre-existing AppHost and -IncludeBlazorUi" {
     BeforeAll {
         $script:dir = New-TempDir
