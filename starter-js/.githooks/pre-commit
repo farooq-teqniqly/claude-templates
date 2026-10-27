@@ -66,8 +66,10 @@ lint_staged() {
 # its unstaged edits swept into the commit (and linted instead of the staged content).
 # Refuse up front and let the contributor stage the file fully or stash the extra edits.
 reject_partially_staged() {
-	staged_files=$(git diff --cached --name-only --diff-filter=ACMR)
-	unstaged_files=$(git diff --name-only)
+	# Only the file types this hook formats or lints: a partially staged Markdown file, say,
+	# is never rewritten here, so it must not block the commit.
+	staged_files=$(git diff --cached --name-only --diff-filter=ACMR -- "$@")
+	unstaged_files=$(git diff --name-only -- "$@")
 	partial=$(printf '%s
 %s
 ' "$staged_files" "$unstaged_files" | sed '/^$/d' | sort | uniq -d)
@@ -82,13 +84,14 @@ reject_partially_staged() {
 
 # With nothing staged there is nothing to check, and an empty pathspec would diff everything.
 [ -z "$(git diff --cached --name-only)" ] && exit 0
-reject_partially_staged
+reject_partially_staged '*.js' '*.mjs' '*.cjs' '*.json' '*.jsonc' '*.css' '*.html' '*.yml' '*.yaml' \
+	'.github/scripts/*.sh' '.githooks/*'
 
 lint_staged
 
 # ACMR: include Renamed files so a rename (with or without edits) still gets formatted.
 staged=$(git diff --cached --name-only --diff-filter=ACMR \
-	-- '*.js' '*.mjs' '*.cjs' '*.json' '*.css' '*.html' '*.yml' '*.yaml')
+	-- '*.js' '*.mjs' '*.cjs' '*.json' '*.jsonc' '*.css' '*.html' '*.yml' '*.yaml')
 [ -z "$staged" ] && exit 0
 
 # Prettier is a devDependency, so it only exists after `npm ci`. Without it the hook cannot

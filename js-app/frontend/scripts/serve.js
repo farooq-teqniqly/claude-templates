@@ -19,7 +19,14 @@ const CONTENT_TYPES = {
 
 const server = createServer(async (request, response) => {
   const { pathname } = new URL(request.url, "http://localhost");
-  const relative = normalize(decodeURIComponent(pathname)).replace(/^[/\\]+/, "");
+  let decoded;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    response.writeHead(400).end("Bad request");
+    return;
+  }
+  const relative = normalize(decoded).replace(/^[/\\]+/, "");
   const file = resolve(join(ROOT, relative === "" ? "index.html" : relative));
 
   // Refuse anything that resolves outside the served root (path traversal).

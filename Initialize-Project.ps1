@@ -453,7 +453,15 @@ $createdPackageJson = $false
 
 function Invoke-Npm {
     param([string[]] $Arguments)
-    $output = & npm @Arguments 2>&1
+    # npm writes routine warnings to stderr; under "Stop", Windows PowerShell 5.1 turns each merged
+    # stderr line into a terminating error, so success is judged by the exit code alone.
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $output = & npm @Arguments 2>&1
+    } finally {
+        $ErrorActionPreference = $previous
+    }
     if ($LASTEXITCODE -ne 0) {
         throw "npm $($Arguments -join ' ') failed (exit $LASTEXITCODE):`n$($output -join "`n")"
     }
@@ -603,9 +611,11 @@ if ($Stack -eq "js") {
     New-PackageJson
 
     # Generates package-lock.json, which CI's `npm ci` requires, and installs the hooks via the
-    # prepare script. Only for a package.json this run created, so re-runs and existing
-    # projects never get their dependencies touched.
-    if ($createdPackageJson) {
+    # prepare script. Runs for a package.json this run created, or when no lockfile exists yet
+    # (a previous npm install failed), so a failed install is retried; a project that already
+    # has any lockfile never gets its dependencies touched.
+    $hasLockfile = @("package-lock.json", "yarn.lock", "pnpm-lock.yaml") | Where-Object { Test-Path (Join-Path $TargetDir $_) }
+    if ($createdPackageJson -or -not $hasLockfile) {
         if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
             $skipped += "npm install (npm not found; run 'npm install' to create package-lock.json)"
             Write-Warning "npm not found: dependencies were not installed."

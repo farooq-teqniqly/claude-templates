@@ -351,6 +351,118 @@ Describe "Initialize-Project.ps1 -Stack js -AppType <AppType>" -ForEach $jsCases
     }
 }
 
+Describe "Initialize-Project.ps1 -Stack js scaffold behaviours" {
+    BeforeAll {
+        function Invoke-InitJs([string] $Dir) {
+            $initArgs = @("-NoProfile", "-File", $script:ScriptPath, "-TargetDir", $Dir, "-ProjectName", "demo", "-Stack", "js", "-AppType", "frontend")
+            $output = & pwsh @initArgs 2>&1 | Out-String
+            [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
+        }
+        function Get-HooksPath([string] $Dir) {
+            (& git -C $Dir config --local --get core.hooksPath 2>$null | Out-String).Trim()
+        }
+
+        $script:dir = New-TempDir
+        $script:first = Invoke-InitJs $script:dir
+    }
+    AfterAll { Remove-Item $script:dir -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It "retries npm install on a re-run when the lockfile is missing" {
+        $lock = Join-Path $script:dir "package-lock.json"
+        Remove-Item $lock -Force
+        $r = Invoke-InitJs $script:dir
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $lock | Should -Exist
+    }
+
+    It "answers a malformed URL with 400 instead of crashing the dev server" {
+        $port = Get-Random -Minimum 20000 -Maximum 40000
+        $proc = Start-Process node -ArgumentList @("scripts/serve.js", "$port") -WorkingDirectory $script:dir -PassThru -WindowStyle Hidden
+        try {
+            $client = [System.Net.Sockets.TcpClient]::new()
+            for ($i = 0; $i -lt 50 -and -not $client.Connected; $i++) {
+                try { $client.Connect("127.0.0.1", $port) } catch { Start-Sleep -Milliseconds 100 }
+            }
+            $client.Connected | Should -BeTrue
+            $stream = $client.GetStream()
+            $bytes = [System.Text.Encoding]::ASCII.GetBytes("GET /%E0 HTTP/1.0`r`n`r`n")
+            $stream.Write($bytes, 0, $bytes.Length)
+            $reader = [System.IO.StreamReader]::new($stream)
+            $reader.ReadLine() | Should -Match "400"
+            $proc.HasExited | Should -BeFalse
+            $client.Dispose()
+        } finally {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It "sets core.hooksPath only when the project is the repository root" {
+        $own = New-TempDir
+        $parent = New-TempDir
+        try {
+            & git -C $own init -q
+            Copy-Item (Join-Path $script:dir "scripts") $own -Recurse
+            Push-Location $own
+            try { & node scripts/install-hooks.js 2>&1 | Out-Null } finally { Pop-Location }
+            Get-HooksPath $own | Should -Be ".githooks"
+
+            & git -C $parent init -q
+            $nested = Join-Path $parent "app"
+            New-Item -ItemType Directory -Path $nested | Out-Null
+            Copy-Item (Join-Path $script:dir "scripts") $nested -Recurse
+            Push-Location $nested
+            try { & node scripts/install-hooks.js 2>&1 | Out-Null } finally { Pop-Location }
+            Get-HooksPath $parent | Should -BeNullOrEmpty
+        } finally {
+            Remove-Item $own, $parent -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    Context "pre-commit hook" {
+        BeforeAll {
+            & git -C $script:dir init -q
+            & git -C $script:dir config user.email "t@example.com"
+            & git -C $script:dir config user.name "t"
+            function Invoke-Hook {
+                Push-Location $script:dir
+                try {
+                    $output = & sh .githooks/pre-commit 2>&1 | Out-String
+                    [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
+                } finally {
+                    Pop-Location
+                }
+            }
+        }
+
+        It "formats a staged .jsonc file" {
+            Set-Content (Join-Path $script:dir "wrangler.jsonc") '{"a":1,   "b":2}' -NoNewline
+            & git -C $script:dir add -- wrangler.jsonc
+            $r = Invoke-Hook
+            $r.ExitCode | Should -Be 0 -Because $r.Output
+            (Get-Content (Join-Path $script:dir "wrangler.jsonc") -Raw) | Should -Match '"a": 1,'
+        }
+
+        It "does not block a commit on a partially staged Markdown file" {
+            $md = Join-Path $script:dir "notes.md"
+            Set-Content $md "one" -NoNewline
+            & git -C $script:dir add -- notes.md
+            Set-Content $md "one two" -NoNewline
+            $r = Invoke-Hook
+            $r.ExitCode | Should -Be 0 -Because $r.Output
+        }
+
+        It "still blocks a partially staged formatted file" {
+            $js = Join-Path $script:dir "extra.js"
+            Set-Content $js "export const a = 1;`n" -NoNewline
+            & git -C $script:dir add -- extra.js
+            Set-Content $js "export const a = 2;`n" -NoNewline
+            $r = Invoke-Hook
+            $r.ExitCode | Should -Not -Be 0
+            $r.Output | Should -Match "unstaged changes"
+        }
+    }
+}
+
 Describe "Initialize-Project.ps1 -Stack js argument validation" {
     BeforeAll {
         function Invoke-Rejected([string[]] $Arguments) {
