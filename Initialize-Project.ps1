@@ -427,10 +427,29 @@ function New-ScaffoldProject {
     $class1 = Join-Path $dir "Class1.cs"
     if (Test-Path $class1) { Remove-Item $class1 }
     Remove-PackageReferenceVersion -ProjectPath $csproj
+    # Before anything that can fail (references, packages) so no run leaves vendored assets behind.
+    if ($Template -eq "blazorwasm") { Set-BlazorAssetDelivery -ProjectDir $dir }
     if ($PackageIds.Count -gt 0) { Add-PackageReference -ProjectPath $csproj -PackageIds $PackageIds }
     $script:copied += $csproj
     $script:members += "$Folder/$Name/$Name.csproj"
     return $csproj
+}
+
+# The blazorwasm template vendors Bootstrap under wwwroot/lib and links it locally, which
+# CLAUDE-blazor-ui.md ("Asset delivery") forbids. Swap it for the pinned jsDelivr copy with an
+# SRI hash (same pin as js-app) and drop the vendored files so they cannot drift from it.
+function Set-BlazorAssetDelivery {
+    param([string] $ProjectDir)
+    $index = Join-Path $ProjectDir "wwwroot/index.html"
+    $local = '<link rel="stylesheet" href="lib/bootstrap/dist/css/bootstrap.min.css" />'
+    $pinned = '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous" />'
+    $html = [System.IO.File]::ReadAllText($index)
+    if (-not $html.Contains($local)) {
+        throw "Expected the blazorwasm template's local Bootstrap link in $index; update Set-BlazorAssetDelivery."
+    }
+    [System.IO.File]::WriteAllText($index, $html.Replace($local, $pinned), (New-Object System.Text.UTF8Encoding($false)))
+    $vendored = Join-Path $ProjectDir "wwwroot/lib"
+    if (Test-Path $vendored) { Remove-Item $vendored -Recurse -Force }
 }
 
 # Copies every file under $SourceRoot (optionally only those whose root-relative path matches

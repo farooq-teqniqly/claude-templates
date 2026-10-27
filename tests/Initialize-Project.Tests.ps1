@@ -139,6 +139,29 @@ Describe "Initialize-Project.ps1 with <Name>" -ForEach $permutations {
     }
 }
 
+Describe "Initialize-Project.ps1 -IncludeBlazorUi asset delivery" {
+    BeforeAll {
+        $script:dir = New-TempDir
+        $script:run = Invoke-Init $script:dir @("-IncludeBlazorUi")
+        $script:wwwroot = Join-Path $script:dir "src/Demo.Blazor/wwwroot"
+        $script:html = Get-Content (Join-Path $script:wwwroot "index.html") -Raw
+    }
+    AfterAll { Remove-Item $script:dir -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It "scaffolds successfully" {
+        $script:run.ExitCode | Should -Be 0 -Because $script:run.Output
+    }
+
+    It "pins Bootstrap to an exact CDN version with an SRI hash and crossorigin" {
+        $script:html | Should -Match 'href="https://cdn\.jsdelivr\.net/npm/bootstrap@\d+\.\d+\.\d+/[^"]+"\s+integrity="sha384-[A-Za-z0-9+/=]+"\s+crossorigin="anonymous"'
+    }
+
+    It "does not link or vendor a local Bootstrap copy" {
+        $script:html | Should -Not -Match 'lib/bootstrap'
+        (Join-Path $script:wwwroot "lib") | Should -Not -Exist
+    }
+}
+
 Describe "Initialize-Project.ps1 with pre-existing files" {
     BeforeAll {
         $script:dir = New-TempDir
