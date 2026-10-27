@@ -1,0 +1,11 @@
+{
+  "name": "{{PACKAGE_NAME}}",
+  "main": "src/index.js",
+  "compatibility_date": "2026-10-26",
+  "observability": { "enabled": true },
+  // Static files in src/web are served directly; the Worker runs only for /api/*.
+  "assets": {
+    "directory": "./src/web",
+    "run_worker_first": ["/api/*"],
+  },
+}

@@ -1,12 +1,13 @@
 <#
 .SYNOPSIS
-    Bootstraps a new (or existing) repo with the claude-templates .NET baseline.
+    Bootstraps a new (or existing) repo with the claude-templates .NET or vanilla JS baseline.
 
 .DESCRIPTION
     Copies the starter files (build props, hooks, .editorconfig, .claude skills and
     commands) and the baseline CLAUDE conventions into a target repo, replacing the
     {{PROJECT_NAME}} placeholder. Existing files in the target are never overwritten;
     they are reported and skipped. Optionally composes the DDD, Blazor UI and Aspire modules.
+    With -Stack js it instead scaffolds a framework-free JavaScript project (see -AppType).
 
 .PARAMETER TargetDir
     Root of the repo to bootstrap. Must exist.
@@ -14,7 +15,20 @@
 .PARAMETER ProjectName
     Solution/project prefix used to replace {{PROJECT_NAME}} (e.g. "Trakmark"). Must be a
     valid .NET assembly/namespace prefix: letters, digits, underscores and dots, starting
-    with a letter or underscore.
+    with a letter or underscore. With -Stack js it is the repo-style name instead (e.g.
+    "cloudflare-identity"): letters, digits, '.', '_' and '-', starting with a letter. The
+    npm package and Worker name are its lowercase form with '.' and '_' mapped to '-'.
+
+.PARAMETER Stack
+    "dotnet" (default) or "js". "js" copies the stack-neutral starter files plus starter-js/
+    (package.json, ESLint, Prettier, Vitest, Node hooks and CI), the JS baseline, and the
+    app scaffold chosen by -AppType, then runs `npm install` to create package-lock.json. The
+    .NET switches (-IncludeDdd, -IncludeBlazorUi, -IncludeAspire) are rejected with it.
+
+.PARAMETER AppType
+    Only with -Stack js. "frontend" (default): static vanilla JS under src/web, Bootstrap from a
+    CDN, no framework or bundler. "api": a Cloudflare Worker under src. "both": one Worker that
+    serves src/web as static assets and handles /api/*.
 
 .PARAMETER IncludeDdd
     Also copy CLAUDE-domain-driven-design.md and import it from CLAUDE.md. Also ensures the
@@ -44,24 +58,26 @@
 
 .EXAMPLE
     .\Initialize-Project.ps1 -TargetDir C:\src\other\my-new-app -ProjectName MyNewApp -IncludeDdd
+
+.EXAMPLE
+    .\Initialize-Project.ps1 -TargetDir C:\src\other\my-site -ProjectName my-site -Stack js -AppType frontend
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string] $TargetDir,
 
-    # The name becomes the assembly and namespace prefix (<Name>.Domain), the .slnx
-    # filename, and part of the SonarCloud project key, so it must be a valid .NET
-    # identifier path. Rejecting it here beats letting a typo, a space or a '$'
-    # propagate silently into every generated file and surface at first build.
+    # Validated in the body, not with ValidateScript, because what is valid depends on -Stack.
+    # Rejecting a bad name up front beats letting a typo, a space or a '$' propagate silently
+    # into every generated file and surface at first build.
     [Parameter(Mandatory = $true)]
-    [ValidateScript({
-        if ($_ -match '^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$') {
-            $true
-        } else {
-            throw "ProjectName '$_' is not a valid .NET assembly/namespace prefix. Use letters, digits, underscores and dots, starting with a letter or underscore (e.g. 'Trakmark' or 'Contoso.Billing')."
-        }
-    })]
     [string] $ProjectName,
+
+    [ValidateSet("dotnet", "js")]
+    [string] $Stack = "dotnet",
+
+    [ValidateSet("frontend", "api", "both")]
+    [string] $AppType = "frontend",
+
     [switch] $IncludeDdd,
     [switch] $IncludeBlazorUi,
     [switch] $IncludeAspire
@@ -69,6 +85,30 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+# .NET: the name becomes the assembly and namespace prefix (<Name>.Domain), the .slnx filename
+# and part of the SonarCloud project key, so it must be a valid .NET identifier path.
+# JS: it becomes the npm package and Worker name (lowercased, '.' and '_' mapped to '-') and
+# part of the SonarCloud project key, so it must be a plain repo-style name.
+if ($Stack -eq "js") {
+    if ($ProjectName -notmatch '^[A-Za-z][A-Za-z0-9._-]*$') {
+        Write-Error "ProjectName '$ProjectName' is not valid for -Stack js. Use letters, digits, '.', '_' and '-', starting with a letter (e.g. 'cloudflare-identity')."
+        exit 1
+    }
+    if ($IncludeDdd -or $IncludeBlazorUi -or $IncludeAspire) {
+        Write-Error "-IncludeDdd, -IncludeBlazorUi and -IncludeAspire are .NET modules and cannot be combined with -Stack js."
+        exit 1
+    }
+} else {
+    if ($ProjectName -notmatch '^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$') {
+        Write-Error "ProjectName '$ProjectName' is not a valid .NET assembly/namespace prefix. Use letters, digits, underscores and dots, starting with a letter or underscore (e.g. 'Trakmark' or 'Contoso.Billing')."
+        exit 1
+    }
+    if ($PSBoundParameters.ContainsKey("AppType")) {
+        Write-Error "-AppType applies only to -Stack js."
+        exit 1
+    }
+}
 
 if ($IncludeBlazorUi) {
     $IncludeDdd = $true
@@ -81,6 +121,9 @@ if (-not (Test-Path $TargetDir -PathType Container)) {
 $TargetDir = (Resolve-Path $TargetDir).Path
 $templateRoot = $PSScriptRoot
 $starter = Join-Path $templateRoot "starter"
+
+# npm and Worker names are lowercase with dashes only; {{PACKAGE_NAME}} carries that form.
+$PackageName = $ProjectName.ToLowerInvariant().Replace(".", "-").Replace("_", "-")
 
 $copied = @()
 $skipped = @()
@@ -100,10 +143,10 @@ function Copy-IfAbsent {
     # "<name>.slnx"). Substitute it in place; files without the token are copied
     # byte-for-byte so hook scripts keep their LF endings untouched.
     $content = Get-Content $Source -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
-    if ($content -and $content.Contains("{{PROJECT_NAME}}")) {
+    if ($content -and ($content.Contains("{{PROJECT_NAME}}") -or $content.Contains("{{PACKAGE_NAME}}"))) {
         # String.Replace, not -replace: the latter treats the replacement as a regex
         # substitution string, so a name containing $1, $& or ${x} would be rewritten.
-        $content = $content.Replace("{{PROJECT_NAME}}", $ProjectName)
+        $content = $content.Replace("{{PROJECT_NAME}}", $ProjectName).Replace("{{PACKAGE_NAME}}", $PackageName)
         [System.IO.File]::WriteAllText($Destination, $content, (New-Object System.Text.UTF8Encoding($false)))
     } else {
         Copy-Item $Source $Destination
@@ -389,18 +432,92 @@ function New-ScaffoldProject {
     return $csproj
 }
 
+# Copies every file under $SourceRoot (optionally only those whose root-relative path matches
+# $Include, minus $Exclude) to the same relative path in the target, skipping existing files.
+function Copy-Tree {
+    param([string] $SourceRoot, [string] $Include = "", [string[]] $Exclude = @())
+    Get-ChildItem -Path $SourceRoot -Recurse -File -Force | ForEach-Object {
+        $relative = $_.FullName.Substring($SourceRoot.Length).TrimStart("\", "/")
+        $normalized = $relative.Replace("\", "/")
+        if (($Include -and $normalized -notmatch $Include) -or ($Exclude -contains $normalized)) { return }
+        Copy-IfAbsent -Source $_.FullName -Destination (Join-Path $TargetDir $relative)
+    }
+}
+
+# Plain JS projects share the stack-neutral parts of the starter (OpenSpec skills and commands,
+# the Conventional Commits hook, line-ending rules, the allowlist-sync scripts, the OpenSpec
+# archive check) and take everything else from starter-js/.
+$sharedStarterPattern = '^(\.claude/|\.githooks/commit-msg$|\.gitattributes$|\.github/scripts/|\.github/workflows/openspec-archive-check\.yml$)'
+$jsIncludeUi = ($Stack -eq "js") -and ($AppType -ne "api")
+$createdPackageJson = $false
+
+function Invoke-Npm {
+    param([string[]] $Arguments)
+    $output = & npm @Arguments 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "npm $($Arguments -join ' ') failed (exit $LASTEXITCODE):`n$($output -join "`n")"
+    }
+}
+
+# Writes package.json as the exact text Prettier emits, so a fresh scaffold passes
+# `prettier --check` without a reformat. Versions are caret ranges; the lockfile pins them.
+function New-PackageJson {
+    $path = Join-Path $TargetDir "package.json"
+    if (Test-Path $path) {
+        $script:skipped += $path
+        return
+    }
+    $hasApi = $AppType -ne "frontend"
+    $hasUi = $AppType -ne "api"
+
+    # Scripts keep their declared order; dependencies are alphabetical, as npm writes them.
+    $scripts = [ordered]@{
+        "prepare" = "node scripts/install-hooks.js"
+        "test" = "vitest run"
+        "lint" = "eslint ."
+        "format" = "prettier --write ."
+        "format:check" = "prettier --check ."
+    }
+    if ($hasApi) { $scripts["build"] = "wrangler deploy --dry-run --outdir dist" }
+    $scripts["dev"] = if ($hasApi) { "wrangler dev" } else { "node scripts/serve.js" }
+
+    $devDependencies = @{
+        "@eslint/js" = "^10.0.1"
+        "@vitest/coverage-v8" = "^5.0.5"
+        "eslint" = "^10.13.0"
+        "globals" = "^17.13.0"
+        "prettier" = "^3.9.10"
+        "vitest" = "^5.0.5"
+    }
+    if ($hasUi) { $devDependencies["jsdom"] = "^27.4.0" }
+    if ($hasApi) { $devDependencies["wrangler"] = "^4.153.0" }
+
+    $scriptLines = ($scripts.Keys | ForEach-Object { "    `"$_`": `"$($scripts[$_])`"" }) -join ",`n"
+    $depLines = ($devDependencies.Keys | Sort-Object | ForEach-Object { "    `"$_`": `"$($devDependencies[$_])`"" }) -join ",`n"
+    $json = "{`n  `"name`": `"$PackageName`",`n  `"version`": `"0.0.0`",`n  `"private`": true,`n  `"type`": `"module`",`n" +
+        "  `"engines`": {`n    `"node`": `">=22`"`n  },`n" +
+        "  `"scripts`": {`n$scriptLines`n  },`n" +
+        "  `"devDependencies`": {`n$depLines`n  }`n}`n"
+    [System.IO.File]::WriteAllText($path, $json, (New-Object System.Text.UTF8Encoding($false)))
+    $script:copied += $path
+    $script:createdPackageJson = $true
+}
+
 # 1. Starter files (build props, hooks, editorconfig, .claude payload).
-Get-ChildItem -Path $starter -Recurse -File -Force | ForEach-Object {
-    $relative = $_.FullName.Substring($starter.Length).TrimStart("\", "/")
-    Copy-IfAbsent -Source $_.FullName -Destination (Join-Path $TargetDir $relative)
+if ($Stack -eq "js") {
+    Copy-Tree -SourceRoot $starter -Include $sharedStarterPattern
+    Copy-Tree -SourceRoot (Join-Path $templateRoot "starter-js")
+} else {
+    Copy-Tree -SourceRoot $starter
 }
 
 # 2. Baseline conventions, with placeholder replacement.
+$baselineSource = if ($Stack -eq "js") { "CLAUDE-baseline-js.md" } else { "CLAUDE-baseline-dotnet.md" }
 $baselineDest = Join-Path $TargetDir "CLAUDE-baseline.md"
 if (Test-Path $baselineDest) {
     $skipped += $baselineDest
 } else {
-    $baseline = Get-Content (Join-Path $templateRoot "CLAUDE-baseline-dotnet.md") -Raw
+    $baseline = Get-Content (Join-Path $templateRoot $baselineSource) -Raw
     $baseline = $baseline.Replace("{{PROJECT_NAME}}", $ProjectName)
     [System.IO.File]::WriteAllText($baselineDest, $baseline, (New-Object System.Text.UTF8Encoding($false)))
     $copied += $baselineDest
@@ -466,9 +583,48 @@ if ($IncludeAspire) {
     }
 }
 
+# 3a. Plain JS app: browser front-end, Cloudflare Worker API, or both.
+if ($Stack -eq "js") {
+    $appRoot = Join-Path $templateRoot "js-app"
+    if ($AppType -eq "frontend") {
+        Copy-Tree -SourceRoot (Join-Path $appRoot "frontend")
+    } elseif ($AppType -eq "api") {
+        Copy-Tree -SourceRoot (Join-Path $appRoot "api")
+    } else {
+        # One Worker serves src/web as static assets and handles /api/*, so the dev server
+        # script is redundant and the wrangler.jsonc is the asset-serving variant.
+        Copy-Tree -SourceRoot (Join-Path $appRoot "frontend") -Exclude @("scripts/serve.js")
+        Copy-Tree -SourceRoot (Join-Path $appRoot "api") -Exclude @("wrangler.jsonc")
+        Copy-Tree -SourceRoot (Join-Path $appRoot "both")
+    }
+    if ($jsIncludeUi) {
+        Copy-IfAbsent -Source (Join-Path $templateRoot "CLAUDE-vanilla-js-ui.md") -Destination (Join-Path $TargetDir "CLAUDE-vanilla-js-ui.md")
+    }
+    New-PackageJson
+
+    # Generates package-lock.json, which CI's `npm ci` requires, and installs the hooks via the
+    # prepare script. Only for a package.json this run created, so re-runs and existing
+    # projects never get their dependencies touched.
+    if ($createdPackageJson) {
+        if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
+            $skipped += "npm install (npm not found; run 'npm install' to create package-lock.json)"
+            Write-Warning "npm not found: dependencies were not installed."
+        } else {
+            Push-Location $TargetDir
+            try {
+                Invoke-Npm @("install", "--no-fund")
+            } finally {
+                Pop-Location
+            }
+        }
+    }
+}
+
 # 3b. Solution, projects, solution membership and project references (dotnet CLI).
 $dotnetScaffolded = $false
-if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+if ($Stack -ne "dotnet") {
+    # Nothing to scaffold with the dotnet CLI for a plain JS project.
+} elseif (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
     $skipped += "solution and projects (dotnet CLI not found; scaffold them manually)"
     Write-Warning "dotnet CLI not found: no solution or projects were created."
 } else {
@@ -559,6 +715,7 @@ if (Test-Path $claudeMd) {
     if ($IncludeDdd) { $lines += "@CLAUDE-domain-driven-design.md" }
     if ($IncludeBlazorUi) { $lines += "@CLAUDE-blazor-ui.md" }
     if ($IncludeAspire) { $lines += "@CLAUDE-aspire.md" }
+    if ($jsIncludeUi) { $lines += "@CLAUDE-vanilla-js-ui.md" }
     $lines += @(
         "",
         "## What this is",
@@ -587,5 +744,9 @@ if ($skipped.Count -gt 0) {
     $skipped | ForEach-Object { Write-Host "  = $_" }
 }
 Write-Host ""
-$buildHint = if ($dotnetScaffolded) { ", then 'dotnet build $ProjectName.slnx'" } else { "" }
-Write-Host "Next: fill in the TODO sections in CLAUDE.md, run 'dotnet tool restore'$buildHint."
+if ($Stack -eq "js") {
+    Write-Host "Next: fill in the TODO sections in CLAUDE.md, then run 'npm test' and 'npm run dev'."
+} else {
+    $buildHint = if ($dotnetScaffolded) { ", then 'dotnet build $ProjectName.slnx'" } else { "" }
+    Write-Host "Next: fill in the TODO sections in CLAUDE.md, run 'dotnet tool restore'$buildHint."
+}
