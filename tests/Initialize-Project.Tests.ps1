@@ -377,7 +377,9 @@ Describe "Initialize-Project.ps1 -Stack js scaffold behaviours" {
 
     It "answers a malformed URL with 400 instead of crashing the dev server" {
         $port = Get-Random -Minimum 20000 -Maximum 40000
-        $proc = Start-Process node -ArgumentList @("scripts/serve.js", "$port") -WorkingDirectory $script:dir -PassThru -WindowStyle Hidden
+        $startArgs = @{ FilePath = "node"; ArgumentList = @("scripts/serve.js", "$port"); WorkingDirectory = $script:dir; PassThru = $true }
+        if ($IsWindows -or $PSVersionTable.PSVersion.Major -lt 6) { $startArgs.WindowStyle = "Hidden" }
+        $proc = Start-Process @startArgs
         try {
             $client = [System.Net.Sockets.TcpClient]::new()
             for ($i = 0; $i -lt 50 -and -not $client.Connected; $i++) {
