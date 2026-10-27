@@ -228,3 +228,305 @@ Describe "Initialize-Project.ps1 with a skipped referenced project" {
         (Join-Path $script:dir "tests/Demo.Tests/Demo.Tests.csproj") | Should -Not -Exist
     }
 }
+
+BeforeDiscovery {
+    $jsCases = @(
+        @{
+            AppType = "frontend"
+            Present = @("src/web/index.html", "src/web/js/main.js", "scripts/serve.js", "CLAUDE-vanilla-js-ui.md")
+            Absent = @("src/index.js", "wrangler.jsonc")
+            Deps = @("jsdom")
+            NoDeps = @("wrangler")
+            Build = $false
+        }
+        @{
+            AppType = "api"
+            Present = @("src/index.js", "src/health/health-handler.js", "wrangler.jsonc")
+            Absent = @("src/web", "scripts/serve.js", "CLAUDE-vanilla-js-ui.md")
+            Deps = @("wrangler")
+            NoDeps = @("jsdom")
+            Build = $true
+        }
+        @{
+            AppType = "both"
+            Present = @("src/index.js", "src/web/index.html", "wrangler.jsonc", "CLAUDE-vanilla-js-ui.md")
+            Absent = @("scripts/serve.js")
+            Deps = @("wrangler", "jsdom")
+            NoDeps = @()
+            Build = $true
+        }
+    )
+}
+
+Describe "Initialize-Project.ps1 -Stack js -AppType <AppType>" -ForEach $jsCases {
+    BeforeAll {
+        function Invoke-InitJs([string] $Dir, [string[]] $Extra) {
+            $initArgs = @("-NoProfile", "-File", $script:ScriptPath, "-TargetDir", $Dir, "-ProjectName", "My.Demo_app", "-Stack", "js") + $Extra
+            $output = & pwsh @initArgs 2>&1 | Out-String
+            [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
+        }
+        # Runs an npm script in the scaffold; returns exit code and output.
+        function Invoke-NpmScript([string] $Dir, [string[]] $Arguments) {
+            Push-Location $Dir
+            try {
+                $output = & npm @Arguments 2>&1 | Out-String
+                [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
+            } finally {
+                Pop-Location
+            }
+        }
+
+        $script:dir = New-TempDir
+        $script:first = Invoke-InitJs $script:dir @("-AppType", $AppType)
+        $script:snapshot = Get-Snapshot $script:dir
+        $script:second = Invoke-InitJs $script:dir @("-AppType", $AppType)
+        $script:afterSecond = Get-Snapshot $script:dir
+        $script:package = Get-Content (Join-Path $script:dir "package.json") -Raw | ConvertFrom-Json
+    }
+    AfterAll { Remove-Item $script:dir -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It "exits successfully" {
+        $script:first.ExitCode | Should -Be 0 -Because $script:first.Output
+    }
+
+    It "creates <_>" -ForEach $Present {
+        (Join-Path $script:dir $_) | Should -Exist
+    }
+
+    It "does not create <_>" -ForEach $Absent {
+        (Join-Path $script:dir $_) | Should -Not -Exist
+    }
+
+    It "creates no .NET artifacts" {
+        Get-ChildItem $script:dir -Recurse -File -Force |
+            Where-Object { $_.FullName -notmatch '[\\/]node_modules[\\/]' -and $_.Name -match '\.(slnx|csproj|props)$|^global\.json$' } |
+            Should -BeNullOrEmpty
+    }
+
+    It "names the package and Worker in lowercase with dashes" {
+        $script:package.name | Should -Be "my-demo-app"
+        if (Test-Path (Join-Path $script:dir "wrangler.jsonc")) {
+            (Get-Content (Join-Path $script:dir "wrangler.jsonc") -Raw) | Should -Match '"name": "my-demo-app"'
+        }
+    }
+
+    It "declares <_> as a dev dependency" -ForEach $Deps {
+        $script:package.devDependencies.PSObject.Properties.Name | Should -Contain $_
+    }
+
+    It "does not declare <_> as a dev dependency" -ForEach $NoDeps {
+        $script:package.devDependencies.PSObject.Properties.Name | Should -Not -Contain $_
+    }
+
+    It "leaves no unreplaced placeholder token" {
+        $hits = Get-ChildItem $script:dir -Recurse -File -Force |
+            Where-Object { $_.FullName -notmatch '[\\/](node_modules|\.git)[\\/]' } |
+            Select-String -Pattern '\{\{(PROJECT|PACKAGE)_NAME\}\}' -List
+        $hits | Should -BeNullOrEmpty
+    }
+
+    It "installs dependencies and writes a lockfile" {
+        (Join-Path $script:dir "package-lock.json") | Should -Exist
+        (Join-Path $script:dir "node_modules") | Should -Exist
+    }
+
+    It "passes lint, the format check and the tests out of the box" {
+        foreach ($script in "lint", "format:check", "test") {
+            $r = Invoke-NpmScript $script:dir @("run", $script)
+            $r.ExitCode | Should -Be 0 -Because "npm run $script failed:`n$($r.Output)"
+        }
+    }
+
+    It "builds the Worker" -Skip:(-not $Build) {
+        $r = Invoke-NpmScript $script:dir @("run", "build")
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+    }
+
+    It "makes no changes on a second run" {
+        $script:second.ExitCode | Should -Be 0 -Because $script:second.Output
+        # node_modules is excluded: npm's own bookkeeping is not what the script is judged on.
+        $before = $script:snapshot | Where-Object { $_ -notmatch '[\\/]node_modules[\\/]' }
+        $after = $script:afterSecond | Where-Object { $_ -notmatch '[\\/]node_modules[\\/]' }
+        $after | Should -Be $before
+    }
+}
+
+Describe "Initialize-Project.ps1 -Stack js scaffold behaviours" {
+    BeforeAll {
+        function Invoke-InitJs([string] $Dir) {
+            $initArgs = @("-NoProfile", "-File", $script:ScriptPath, "-TargetDir", $Dir, "-ProjectName", "demo", "-Stack", "js", "-AppType", "frontend")
+            $output = & pwsh @initArgs 2>&1 | Out-String
+            [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
+        }
+        function Get-HooksPath([string] $Dir) {
+            (& git -C $Dir config --local --get core.hooksPath 2>$null | Out-String).Trim()
+        }
+
+        $script:dir = New-TempDir
+        $script:first = Invoke-InitJs $script:dir
+    }
+    AfterAll { Remove-Item $script:dir -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It "retries npm install on a re-run when the lockfile is missing" {
+        $lock = Join-Path $script:dir "package-lock.json"
+        Remove-Item $lock -Force
+        $r = Invoke-InitJs $script:dir
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $lock | Should -Exist
+    }
+
+    It "answers a malformed URL with 400 instead of crashing the dev server" {
+        $port = Get-Random -Minimum 20000 -Maximum 40000
+        $startArgs = @{ FilePath = "node"; ArgumentList = @("scripts/serve.js", "$port"); WorkingDirectory = $script:dir; PassThru = $true }
+        if ($IsWindows -or $PSVersionTable.PSVersion.Major -lt 6) { $startArgs.WindowStyle = "Hidden" }
+        $proc = Start-Process @startArgs
+        try {
+            $client = [System.Net.Sockets.TcpClient]::new()
+            for ($i = 0; $i -lt 50 -and -not $client.Connected; $i++) {
+                try { $client.Connect("127.0.0.1", $port) } catch { Start-Sleep -Milliseconds 100 }
+            }
+            $client.Connected | Should -BeTrue
+            $stream = $client.GetStream()
+            $bytes = [System.Text.Encoding]::ASCII.GetBytes("GET /%E0 HTTP/1.0`r`n`r`n")
+            $stream.Write($bytes, 0, $bytes.Length)
+            $reader = [System.IO.StreamReader]::new($stream)
+            $reader.ReadLine() | Should -Match "400"
+            $proc.HasExited | Should -BeFalse
+            $client.Dispose()
+        } finally {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It "sets core.hooksPath only when the project is the repository root" {
+        $own = New-TempDir
+        $parent = New-TempDir
+        try {
+            & git -C $own init -q
+            Copy-Item (Join-Path $script:dir "scripts") $own -Recurse
+            Push-Location $own
+            try { & node scripts/install-hooks.js 2>&1 | Out-Null } finally { Pop-Location }
+            Get-HooksPath $own | Should -Be ".githooks"
+
+            & git -C $parent init -q
+            $nested = Join-Path $parent "app"
+            New-Item -ItemType Directory -Path $nested | Out-Null
+            Copy-Item (Join-Path $script:dir "scripts") $nested -Recurse
+            Push-Location $nested
+            try { & node scripts/install-hooks.js 2>&1 | Out-Null } finally { Pop-Location }
+            Get-HooksPath $parent | Should -BeNullOrEmpty
+        } finally {
+            Remove-Item $own, $parent -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    Context "pre-commit hook" {
+        BeforeAll {
+            & git -C $script:dir init -q
+            & git -C $script:dir config user.email "t@example.com"
+            & git -C $script:dir config user.name "t"
+            function Invoke-Hook {
+                Push-Location $script:dir
+                try {
+                    $output = & sh .githooks/pre-commit 2>&1 | Out-String
+                    [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
+                } finally {
+                    Pop-Location
+                }
+            }
+        }
+
+        It "formats a staged .jsonc file" {
+            Set-Content (Join-Path $script:dir "wrangler.jsonc") '{"a":1,   "b":2}' -NoNewline
+            & git -C $script:dir add -- wrangler.jsonc
+            $r = Invoke-Hook
+            $r.ExitCode | Should -Be 0 -Because $r.Output
+            (Get-Content (Join-Path $script:dir "wrangler.jsonc") -Raw) | Should -Match '"a": 1,'
+        }
+
+        It "does not block a commit on a partially staged Markdown file" {
+            $md = Join-Path $script:dir "notes.md"
+            Set-Content $md "one" -NoNewline
+            & git -C $script:dir add -- notes.md
+            Set-Content $md "one two" -NoNewline
+            $r = Invoke-Hook
+            $r.ExitCode | Should -Be 0 -Because $r.Output
+        }
+
+        It "still blocks a partially staged formatted file" {
+            $js = Join-Path $script:dir "extra.js"
+            Set-Content $js "export const a = 1;`n" -NoNewline
+            & git -C $script:dir add -- extra.js
+            Set-Content $js "export const a = 2;`n" -NoNewline
+            $r = Invoke-Hook
+            $r.ExitCode | Should -Not -Be 0
+            $r.Output | Should -Match "unstaged changes"
+        }
+    }
+}
+
+Describe "Initialize-Project.ps1 -Stack js argument validation" {
+    BeforeAll {
+        function Invoke-Rejected([string[]] $Arguments) {
+            $dir = New-TempDir
+            try {
+                $initArgs = @("-NoProfile", "-File", $script:ScriptPath, "-TargetDir", $dir) + $Arguments
+                $output = & pwsh @initArgs 2>&1 | Out-String
+                [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output; Files = @(Get-ChildItem $dir -Force) }
+            } finally {
+                Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    It "rejects <Flag> with -Stack js" -ForEach @(
+        @{ Flag = "-IncludeDdd" }, @{ Flag = "-IncludeBlazorUi" }, @{ Flag = "-IncludeAspire" }
+    ) {
+        $r = Invoke-Rejected @("-ProjectName", "demo", "-Stack", "js", $Flag)
+        $r.ExitCode | Should -Not -Be 0
+        $r.Output | Should -Match "\.NET modules"
+        $r.Files | Should -BeNullOrEmpty
+    }
+
+    It "rejects -AppType with the default .NET stack" {
+        $r = Invoke-Rejected @("-ProjectName", "Demo", "-AppType", "api")
+        $r.ExitCode | Should -Not -Be 0
+        $r.Output | Should -Match "-AppType applies only to -Stack js"
+        $r.Files | Should -BeNullOrEmpty
+    }
+
+    It "rejects the name '<Name>' for -Stack js" -ForEach @(
+        @{ Name = "9lives" }, @{ Name = "has space" }, @{ Name = "-dash" },
+        @{ Name = "app-" }, @{ Name = "app." }, @{ Name = "app_" }, @{ Name = "app`n" }, @{ Name = ("a" * 64) }
+    ) {
+        $r = Invoke-Rejected @("-ProjectName", $Name, "-Stack", "js")
+        $r.ExitCode | Should -Not -Be 0
+        $r.Output | Should -Match "not valid for -Stack js"
+        $r.Files | Should -BeNullOrEmpty
+    }
+
+    It "accepts the boundary name of length <Length> for -Stack js" -ForEach @(
+        @{ Length = 1; Name = "a" }, @{ Length = 63; Name = ("a" * 63) }
+    ) {
+        $dir = New-TempDir
+        try {
+            $null = & pwsh -NoProfile -File $script:ScriptPath -TargetDir $dir -ProjectName $Name -Stack js -AppType api 2>&1
+            $LASTEXITCODE | Should -Be 0
+            (Get-Content (Join-Path $dir "wrangler.jsonc") -Raw) | Should -Match "`"name`": `"$Name`""
+        } finally {
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It "still rejects a hyphenated name for the .NET stack" {
+        $r = Invoke-Rejected @("-ProjectName", "my-app")
+        $r.ExitCode | Should -Not -Be 0
+        $r.Output | Should -Match "not a valid \.NET"
+    }
+
+    It "rejects a trailing newline in a .NET name" {
+        $r = Invoke-Rejected @("-ProjectName", "Demo`n")
+        $r.ExitCode | Should -Not -Be 0
+        $r.Output | Should -Match "not a valid \.NET"
+    }
+}
