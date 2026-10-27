@@ -92,7 +92,7 @@ $ErrorActionPreference = "Stop"
 # part of the SonarCloud project key, so it must be a plain repo-style name of at most 63
 # characters (the Cloudflare Worker name limit) that does not end in a separator.
 if ($Stack -eq "js") {
-    if ($ProjectName -notmatch '^[A-Za-z]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$') {
+    if ($ProjectName -notmatch '^[A-Za-z]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?\z') {
         Write-Error "ProjectName '$ProjectName' is not valid for -Stack js. Use letters, digits, '.', '_' and '-', starting with a letter (e.g. 'cloudflare-identity')."
         exit 1
     }

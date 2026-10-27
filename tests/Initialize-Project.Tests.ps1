@@ -497,7 +497,7 @@ Describe "Initialize-Project.ps1 -Stack js argument validation" {
 
     It "rejects the name '<Name>' for -Stack js" -ForEach @(
         @{ Name = "9lives" }, @{ Name = "has space" }, @{ Name = "-dash" },
-        @{ Name = "app-" }, @{ Name = "app." }, @{ Name = "app_" }, @{ Name = ("a" * 64) }
+        @{ Name = "app-" }, @{ Name = "app." }, @{ Name = "app_" }, @{ Name = "app`n" }, @{ Name = ("a" * 64) }
     ) {
         $r = Invoke-Rejected @("-ProjectName", $Name, "-Stack", "js")
         $r.ExitCode | Should -Not -Be 0
