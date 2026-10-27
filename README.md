@@ -109,7 +109,8 @@ without `-Stack js`.
   `npm run dev` (`wrangler dev`) and `npm run build` (`wrangler deploy --dry-run`).
 - `-AppType both`: the two combined in one Worker. Static files in `src/web` are served by
   Workers assets; the Worker runs only for `/api/*`.
-- `ProjectName` is a repo-style name (letters, digits, `.`, `_`, `-`). The npm package and
+- `ProjectName` is a repo-style name of 1-63 characters (letters, digits, `.`, `_`, `-`; starts with a letter, ends
+  with a letter or digit; 63 is the Cloudflare Worker name limit). The npm package and
   Worker name are its lowercase form with `.` and `_` mapped to `-`.
 - The script runs `npm install` (when it created `package.json`) so `package-lock.json`
   exists for CI's `npm ci`; commit it. Existing projects' dependencies are never touched.

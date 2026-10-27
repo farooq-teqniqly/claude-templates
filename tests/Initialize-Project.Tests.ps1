@@ -496,11 +496,26 @@ Describe "Initialize-Project.ps1 -Stack js argument validation" {
     }
 
     It "rejects the name '<Name>' for -Stack js" -ForEach @(
-        @{ Name = "9lives" }, @{ Name = "has space" }, @{ Name = "-dash" }
+        @{ Name = "9lives" }, @{ Name = "has space" }, @{ Name = "-dash" },
+        @{ Name = "app-" }, @{ Name = "app." }, @{ Name = "app_" }, @{ Name = ("a" * 64) }
     ) {
         $r = Invoke-Rejected @("-ProjectName", $Name, "-Stack", "js")
         $r.ExitCode | Should -Not -Be 0
         $r.Output | Should -Match "not valid for -Stack js"
+        $r.Files | Should -BeNullOrEmpty
+    }
+
+    It "accepts the boundary name of length <Length> for -Stack js" -ForEach @(
+        @{ Length = 1; Name = "a" }, @{ Length = 63; Name = ("a" * 63) }
+    ) {
+        $dir = New-TempDir
+        try {
+            $null = & pwsh -NoProfile -File $script:ScriptPath -TargetDir $dir -ProjectName $Name -Stack js -AppType api 2>&1
+            $LASTEXITCODE | Should -Be 0
+            (Get-Content (Join-Path $dir "wrangler.jsonc") -Raw) | Should -Match "`"name`": `"$Name`""
+        } finally {
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
 
     It "still rejects a hyphenated name for the .NET stack" {
