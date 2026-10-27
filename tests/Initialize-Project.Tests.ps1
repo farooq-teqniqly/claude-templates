@@ -523,4 +523,10 @@ Describe "Initialize-Project.ps1 -Stack js argument validation" {
         $r.ExitCode | Should -Not -Be 0
         $r.Output | Should -Match "not a valid \.NET"
     }
+
+    It "rejects a trailing newline in a .NET name" {
+        $r = Invoke-Rejected @("-ProjectName", "Demo`n")
+        $r.ExitCode | Should -Not -Be 0
+        $r.Output | Should -Match "not a valid \.NET"
+    }
 }
