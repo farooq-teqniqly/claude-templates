@@ -427,6 +427,8 @@ function New-ScaffoldProject {
     $class1 = Join-Path $dir "Class1.cs"
     if (Test-Path $class1) { Remove-Item $class1 }
     Remove-PackageReferenceVersion -ProjectPath $csproj
+    # Before anything that can fail (references, packages) so no run leaves vendored assets behind.
+    if ($Template -eq "blazorwasm") { Set-BlazorAssetDelivery -ProjectDir $dir }
     if ($PackageIds.Count -gt 0) { Add-PackageReference -ProjectPath $csproj -PackageIds $PackageIds }
     $script:copied += $csproj
     $script:members += "$Folder/$Name/$Name.csproj"
@@ -688,7 +690,6 @@ if ($Stack -ne "dotnet") {
                 foreach ($ref in $References) {
                     Invoke-Dotnet @("add", $csproj, "reference", (Join-Path $TargetDir "src/$ref/$ref.csproj"))
                 }
-                if ($Template -eq "blazorwasm") { Set-BlazorAssetDelivery -ProjectDir (Split-Path $csproj -Parent) }
             }
         }
 
