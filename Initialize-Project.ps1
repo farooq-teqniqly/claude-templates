@@ -44,7 +44,9 @@
 .PARAMETER IncludeAspire
     Also copy CLAUDE-aspire.md and import it from CLAUDE.md, scaffold a generic .NET Aspire
     AppHost under src/<ProjectName>.AppHost (SDK project, launchSettings.json; no resource
-    wiring), and add <ProjectName>.AppHost to the starter ci.yaml SONAR_EXCLUSIONS. The SDK
+    wiring; with -IncludeBlazorUi, a newly scaffolded AppHost also gets a project reference
+    and an AddProject resource for <ProjectName>.Blazor), and add <ProjectName>.AppHost to
+    the starter ci.yaml SONAR_EXCLUSIONS. The SDK
     implicitly references Aspire.Hosting.AppHost at its own version, so no package is pinned
     for it (a central PackageVersion for it would fail restore with NU1009).
 
@@ -709,6 +711,28 @@ if ($Stack -ne "dotnet") {
         if ($IncludeBlazorUi) {
             New-SolutionProject blazorwasm "$p.Blazor" src @("$p.Application")
             New-SolutionProject classlib "$p.Blazor.Tests" tests @("$p.Blazor") @("bunit")
+        }
+        # Wire the Blazor app into the AppHost only when this run created both, so an existing
+        # (possibly hand-edited) AppHost or Program.cs is never rewritten.
+        $appHostProj = Join-Path $TargetDir "src/$p.AppHost/$p.AppHost.csproj"
+        $blazorProj = Join-Path $TargetDir "src/$p.Blazor/$p.Blazor.csproj"
+        if ($IncludeAspire -and $IncludeBlazorUi -and ($copied -contains $appHostProj) -and ($copied -contains $blazorProj)) {
+            Invoke-Dotnet @("add", $appHostProj, "reference", $blazorProj)
+            # Aspire names the generated Projects.* type after the project with every
+            # non-identifier character replaced by an underscore.
+            $projectType = "$p.Blazor" -replace '[^A-Za-z0-9_]', '_'
+            if ($projectType -match '^[0-9]') { $projectType = "_$projectType" }
+            $programPath = Join-Path $TargetDir "src/$p.AppHost/Program.cs"
+            $program = [System.IO.File]::ReadAllText($programPath)
+            $anchor = "// Add project resources here"
+            $anchorLine = [regex]::Match($program, '(?m)^' + [regex]::Escape($anchor) + '[^\r\n]*')
+            if ($anchorLine.Success) {
+                $resource = 'builder.AddProject<Projects.' + $projectType + '>("blazor");'
+                $program = $program.Insert($anchorLine.Index + $anchorLine.Length, [Environment]::NewLine + $resource)
+                [System.IO.File]::WriteAllText($programPath, $program, (New-Object System.Text.UTF8Encoding($false)))
+            } else {
+                $skipped += "$programPath (add builder.AddProject<Projects.$projectType>(`"blazor`") manually)"
+            }
         }
         if ($IncludeAspire -and (Test-Path (Join-Path $TargetDir "src/$p.AppHost/$p.AppHost.csproj"))) {
             $members += "src/$p.AppHost/$p.AppHost.csproj"
