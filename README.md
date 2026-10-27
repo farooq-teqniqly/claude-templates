@@ -63,7 +63,7 @@ dotnet tool restore
      `Microsoft.AspNetCore.Components.Web`, `...WebAssembly` and `...WebAssembly.DevServer`
      (10.0.10) into the target's `Directory.Packages.props`.
    - `-IncludeAspire`: copies `CLAUDE-aspire.md`, scaffolds `src/<ProjectName>.AppHost` from
-     `aspire/` (Aspire SDK 13.6.0), and adds `**/<ProjectName>.AppHost/**` to the target
+     `aspire/` (Aspire SDK 13.6.4), and adds `**/<ProjectName>.AppHost/**` to the target
      `ci.yaml`'s `SONAR_EXCLUSIONS`. Run the stack with
      `dotnet run --project src/<ProjectName>.AppHost`.
 
