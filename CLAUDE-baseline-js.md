@@ -14,6 +14,8 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
 - U.S. English in all prose, code comments, commit messages, PR descriptions, and docs
   ("color", "behavior", "organize", "canceled", "license" as a noun).
 - No emojis in docs.
+- Markdown must pass `markdownlint-cli2` (rules in `.markdownlint-cli2.yaml`), which CI runs. Check
+  it locally with `npx markdownlint-cli2`.
 - Prefer hyphens or `--` over em dashes in new prose. Do not sweep existing docs to
   retrofit this preference.
 - Never use em dashes or smart quotes inside PowerShell 5.1 string literals -- 5.1 reads

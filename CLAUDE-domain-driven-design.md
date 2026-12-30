@@ -25,7 +25,8 @@ A `Money` type that holds both amount and currency can enforce this invariant at
 State that carries associated data must be a distinct type, not an enum value.
 
 **Wrong:**
-```
+
+```csharp
 enum Status { Pending, PartlyApproved, Approved, Executed, Expired, Rejected }
 class Transfer {
     Status Status;
@@ -38,7 +39,7 @@ class Transfer {
 **Right:** One class per state. Each class only carries the data relevant to that state
 and only exposes operations valid in that state.
 
-```
+```text
 PendingTransfer      → Approve(), Reject()
 PartlyApprovedTransfer → Approve(), Reject()
 DualApprovedTransfer → Execute()

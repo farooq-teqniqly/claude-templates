@@ -142,6 +142,20 @@ Describe "Initialize-Project.ps1 skills setup for <Name>" -ForEach @(
         $links | ForEach-Object { Join-Path $script:dir $_ | Should -Exist }
     }
 
+    It "scaffolds Markdown that passes its own docs-lint workflow" {
+        $workflow = Get-Content (Join-Path $script:dir ".github/workflows/docs-lint.yaml") -Raw
+        $version = [regex]::Match($workflow, 'MARKDOWNLINT_CLI2_VERSION: "([\d.]+)"').Groups[1].Value
+        Push-Location $script:dir
+        try {
+            $out = & npx --yes "markdownlint-cli2@$version" 2>&1 | Out-String
+        } finally {
+            Pop-Location
+        }
+
+        $LASTEXITCODE | Should -Be 0 -Because $out
+        $out | Should -Match "Linting: 5 files" -Because "CLAUDE.md, the baseline and docs/agents are covered"
+    }
+
     It "ships nothing from OpenSpec" {
         Get-ChildItem $script:dir -Recurse -File -Force |
             Where-Object { $_.FullName -notmatch '[\\/](node_modules|bin|obj|\.git)[\\/]' } |
