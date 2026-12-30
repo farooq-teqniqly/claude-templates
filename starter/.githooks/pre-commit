@@ -47,7 +47,7 @@ staged_to() {
 
 lint_staged() {
 	staged_to "$tmp/workflows" '.github/workflows/*.yaml' '.github/workflows/*.yml'
-	staged_to "$tmp/scripts" '.github/scripts/*.sh' '.githooks/*'
+	staged_to "$tmp/scripts" '*.sh' '.githooks/*'
 
 	if [ -s "$tmp/workflows" ]; then
 		require_tool actionlint "GitHub Actions workflows" || return 1
@@ -86,7 +86,7 @@ reject_partially_staged() {
 }
 
 reject_partially_staged '*.cs' '*.csproj' '*.props' '*.targets' '*.config' '*.slnx' \
-	'.github/workflows/*.yaml' '.github/workflows/*.yml' '.github/scripts/*.sh' '.githooks/*'
+	'.github/workflows/*.yaml' '.github/workflows/*.yml' '*.sh' '.githooks/*'
 
 lint_staged
 

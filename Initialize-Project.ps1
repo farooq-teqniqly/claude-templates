@@ -411,8 +411,8 @@ function Copy-Tree {
 
 # Plain JS projects share the stack-neutral parts of the starter (the skills plugin settings and
 # docs/agents, the Conventional Commits hook, line-ending rules, the Markdown lint, the
-# allowlist-sync scripts) and take everything else from starter-js/.
-$sharedStarterPattern = '^(\.claude/|docs/agents/|\.githooks/commit-msg$|\.gitattributes$|\.markdownlint-cli2\.yaml$|\.github/scripts/|\.github/workflows/docs-lint\.yaml$)'
+# PR description check) and take everything else from starter-js/.
+$sharedStarterPattern = '^(\.claude/|docs/agents/|\.githooks/commit-msg$|\.gitattributes$|\.markdownlint-cli2\.yaml$|\.github/workflows/(docs-lint|pr-description)\.yaml$)'
 $jsIncludeUi = ($Stack -eq "js") -and ($AppType -ne "api")
 $createdPackageJson = $false
 

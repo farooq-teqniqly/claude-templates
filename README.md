@@ -13,7 +13,7 @@ pr-center, cloudfare-identity, and others).
   - [Vanilla JavaScript projects](#vanilla-javascript-projects)
   - [Required tooling](#required-tooling)
   - [Skills and workflow](#skills-and-workflow)
-  - [CI path allowlists](#ci-path-allowlists)
+  - [CI path allowlist](#ci-path-allowlist)
   - [Post-bootstrap setup](#post-bootstrap-setup)
 - [Local development](#local-development)
 - [Updating conventions](#updating-conventions)
@@ -27,10 +27,10 @@ pr-center, cloudfare-identity, and others).
 | `starter/` | Files copied into a new repo: `Directory.Build.props`, `Directory.Packages.props`, `global.json`, `nuget.config`, `coverlet.runsettings`, `.config/dotnet-tools.json`, `.editorconfig`, `.gitattributes`, `.pr_agent.toml`, `.githooks/` (Conventional Commits and attribution, CSharpier, workflow/shell lint, and full-suite pre-push hooks), `.github/` (CI below), `.claude/settings.json` and `docs/agents/` (both below). |
 | `starter/.claude/settings.json` | Enables the `mattpocock-skills` plugin (see [Skills and workflow](#skills-and-workflow)). |
 | `starter/docs/agents/` | Configuration those skills read: issue tracker, triage labels, domain docs. |
-| `starter/.github/workflows/` | `ci.yaml` (build, test, SonarCloud quality gate, actionlint/ShellCheck workflow lint; skips docs-only PRs via a path allowlist, with a `verify-path-allowlists-sync` job guarding the two copies of that list) and `docs-lint.yaml` (markdownlint-cli2 with the rules in `starter/.markdownlint-cli2.yaml`; runs on every PR and push to `main`, docs-only ones included). |
+| `starter/.github/workflows/` | `ci.yaml` (build, test, SonarCloud quality gate, actionlint/ShellCheck workflow lint; skips docs-only PRs via a path allowlist), `pr-description.yaml` (rejects default tool attribution in a PR description) and `docs-lint.yaml` (markdownlint-cli2 with the rules in `starter/.markdownlint-cli2.yaml`; runs on every PR and push to `main`, docs-only ones included). |
 | `CLAUDE-baseline-js.md` | Shared vanilla JavaScript conventions (Node 22+, ES modules, Vitest, ESLint/Prettier, commits). `{{PROJECT_NAME}}` is replaced at bootstrap. Used by `-Stack js`. |
 | `CLAUDE-vanilla-js-ui.md` | Optional module: framework-free browser UI conventions (no bundler, Bootstrap from a pinned CDN with SRI, DOM-safe rendering, accessibility, testability). Added by `-Stack js` for `frontend` and `both`. |
-| `starter-js/` | JS counterpart of `starter/`: `package.json` is generated, the rest is `.editorconfig`, `.gitignore`, `.nvmrc`, ESLint/Prettier/Vitest config, `.pr_agent.toml`, `.githooks/` (Prettier + ESLint pre-commit, full-suite pre-push), `.github/` (Node CI, Dependabot), `sonar-project.properties` and `scripts/install-hooks.js`. The stack-neutral parts of `starter/` (`.claude/`, `docs/agents/`, `commit-msg` hook, `.gitattributes`, Markdown lint, allowlist-sync scripts) are reused, not duplicated. |
+| `starter-js/` | JS counterpart of `starter/`: `package.json` is generated, the rest is `.editorconfig`, `.gitignore`, `.nvmrc`, ESLint/Prettier/Vitest config, `.pr_agent.toml`, `.githooks/` (Prettier + ESLint pre-commit, full-suite pre-push), `.github/` (Node CI, Dependabot), `sonar-project.properties` and `scripts/install-hooks.js`. The stack-neutral parts of `starter/` (`.claude/`, `docs/agents/`, `commit-msg` hook, `.gitattributes`, Markdown lint, PR description check) are reused, not duplicated. |
 | `js-app/` | App scaffolds for `-Stack js`: `frontend/` (static `src/web`, a dev server), `api/` (Cloudflare Worker with a health route) and `both/` (the `wrangler.jsonc` that serves `src/web` as static assets with the Worker on `/api/*`). |
 | `Initialize-Project.ps1` | Bootstrap script (Windows PowerShell 5.1 compatible). |
 
@@ -140,13 +140,12 @@ in for GitHub Issues with a single domain context; run
 `/mattpocock-skills:setup-matt-pocock-skills` only to change
 that.
 
-### CI path allowlists
+### CI path allowlist
 
-`ci.yaml`'s docs-only skip is an allowlist kept in two places (`on.push.paths` and the
-`changes` job filter), plus a third regex copy in `.githooks/pre-push`. In repos created
-from the starter, mark the `verify-path-allowlists-sync` job as a **required status check**
-on `main` (branch protection) so drift between the lists is blocked, not just flagged. When
-a new kind of build-affecting file is added, extend all three copies in the same PR.
+`ci.yaml` skips its build, test and lint jobs on docs-only pull requests, using an allowlist in the
+`changes` job. `.githooks/pre-push` has the same list as a regex, and nothing checks that they
+agree: when a new kind of build-affecting file is added, extend both in the same PR. Pushes to
+`main` always run everything.
 
 ### Post-bootstrap setup
 
