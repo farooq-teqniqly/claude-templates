@@ -154,7 +154,8 @@ every PR.
 ## Local development
 
 The starter git hooks are covered by `tests/Git-Hooks.Tests.ps1`, which makes real commits in
-temp repositories and takes about a minute; it needs `git` and `sh` on `PATH`.
+temp repositories and takes about a minute; it needs `git` and `sh` on `PATH`. One test runs the
+real CSharpier, so it also needs the .NET SDK and access to NuGet to restore the pinned tool.
 
 `Initialize-Project.ps1` is covered by Pester 5 tests in `tests/Initialize-Project.Tests.ps1`.
 They scaffold into temp directories and call the real dotnet CLI, so you need the .NET SDK
