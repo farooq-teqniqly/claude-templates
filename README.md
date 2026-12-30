@@ -115,26 +115,29 @@ skipping the lint, so document them in the new repo's README as required tooling
 ### Skills and workflow
 
 New repos use [Matt Pocock's skills](https://github.com/mattpocock/skills), a Claude Code plugin.
-`.claude/settings.json` enables it at a pinned release, but Claude Code still has to install it
-once per machine:
+`.claude/settings.json` enables it, pinned to the commit of release 1.3.2, but each developer still
+has to install it. From the new repo:
 
 ```powershell
-claude plugin marketplace add mattpocock/skills@v1.3.2
-claude plugin install mattpocock-skills@mattpocock
+claude plugin marketplace add mattpocock/skills@d1478fcb140db0b93c0c8df17bcfd311844749d0
+claude plugin install mattpocock-skills@mattpocock --scope project
 ```
 
-To move to a newer release, change the tag here and in `starter/.claude/settings.json`. A machine
-that already has the marketplace registered keeps its own version.
+The project scope keeps the skills out of your other repos. If the marketplace is already
+registered from another ref, the first command fails; skip it, and that machine keeps its own
+version. A commit pin needs Claude Code 2.1.324 or later. To move to a newer release, change the
+commit here and in `starter/.claude/settings.json`.
 
 The usual path from idea to merged code:
 
-1. `/grill-with-docs` -- settle the design and domain model; writes `GLOSSARY.md` and
+1. `/mattpocock-skills:grill-with-docs` -- settle the design and domain model; writes `GLOSSARY.md` and
    `docs/adr/`.
-2. `/to-spec`, then `/to-tickets` -- publish the spec and its tickets as GitHub issues.
-3. `/implement <issue>` -- one ticket per fresh session, test first.
+2. `/mattpocock-skills:to-spec`, then `/mattpocock-skills:to-tickets` -- publish the spec and its tickets as GitHub issues.
+3. `/mattpocock-skills:implement <issue>` -- one ticket per fresh session, test first.
 
 `docs/agents/` tells the skills where issues, labels and domain docs live. It is already filled
-in for GitHub Issues with a single domain context; run `/setup-matt-pocock-skills` only to change
+in for GitHub Issues with a single domain context; run
+`/mattpocock-skills:setup-matt-pocock-skills` only to change
 that.
 
 ### CI path allowlists

@@ -484,6 +484,11 @@ if ($Stack -eq "js") {
     Copy-Tree -SourceRoot $starter
 }
 
+$settingsJson = Join-Path $TargetDir ".claude/settings.json"
+if (-not [System.IO.File]::ReadAllText($settingsJson).Contains("mattpocock-skills@mattpocock")) {
+    $skipped += "$settingsJson (add the extraKnownMarketplaces and enabledPlugins entries from the template's starter/.claude/settings.json)"
+}
+
 # 2. Baseline conventions, with placeholder replacement.
 $baselineSource = if ($Stack -eq "js") { "CLAUDE-baseline-js.md" } else { "CLAUDE-baseline-dotnet.md" }
 $baselineDest = Join-Path $TargetDir "CLAUDE-baseline.md"
@@ -617,7 +622,7 @@ $claudeMd = Join-Path $TargetDir "CLAUDE.md"
 if (Test-Path $claudeMd) {
     $skipped += "$claudeMd (add '@CLAUDE-baseline.md' import manually)"
     if (-not [System.IO.File]::ReadAllText($claudeMd).Contains("## Agent skills")) {
-        $skipped += "$claudeMd (run /setup-matt-pocock-skills to add its '## Agent skills' section)"
+        $skipped += "$claudeMd (run /mattpocock-skills:setup-matt-pocock-skills to add its '## Agent skills' section)"
     }
 } else {
     $lines = @(
