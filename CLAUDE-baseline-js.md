@@ -15,7 +15,7 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
   ("color", "behavior", "organize", "canceled", "license" as a noun).
 - No emojis in docs.
 - Markdown must pass `markdownlint-cli2` (rules in `.markdownlint-cli2.yaml`), which CI runs. Check
-  it locally with `npx markdownlint-cli2`.
+  it locally with `npx markdownlint-cli2@0.25.0`.
 - Prefer hyphens or `--` over em dashes in new prose. Do not sweep existing docs to
   retrofit this preference.
 - Never use em dashes or smart quotes inside PowerShell 5.1 string literals -- 5.1 reads
@@ -47,7 +47,7 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
   keyed to an exact argument value that a change elsewhere no longer supplies), otherwise
   caught only by CI after a full review-loop round trip. Exception: a push whose commits
   touch nothing under `src/`, `tests/`, `.githooks/`, `.github/workflows/`,
-  `.github/scripts/`, `scripts/`, or the root build/config files (`package.json`, `package-lock.json`,
+  `.github/scripts/`, `scripts/`, a `.sh` file, or the root build/config files (`package.json`, `package-lock.json`,
   `.npmrc`, `.nvmrc`, `.editorconfig`, `vitest.config.*`, `eslint.config.*`,
   `.prettierrc*`, `.prettierignore`, `sonar-project.properties`) -- docs,
   README, etc. -- skips the test run and prints why instead of paying the full

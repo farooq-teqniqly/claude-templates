@@ -170,7 +170,7 @@ Create the triage labels the skills use (`wontfix` exists in every new GitHub re
 CI lints this repo's own Markdown with the starter's rules. Run the same check with:
 
 ```powershell
-npx markdownlint-cli2 --config starter/.markdownlint-cli2.yaml "starter*/**/*.md"
+npx markdownlint-cli2@0.25.0 --config starter/.markdownlint-cli2.yaml "starter*/**/*.md"
 ```
 
 The starter git hooks are covered by `tests/Git-Hooks.Tests.ps1`, which makes real commits in

@@ -17,7 +17,7 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
   (e.g. `CancellationToken` stays as-is) -- match identifiers exactly.
 - No emojis in docs.
 - Markdown must pass `markdownlint-cli2` (rules in `.markdownlint-cli2.yaml`), which CI runs. Check
-  it locally with `npx markdownlint-cli2`.
+  it locally with `npx markdownlint-cli2@0.25.0`.
 - Prefer hyphens or `--` over em dashes in new prose. Do not sweep existing docs to
   retrofit this preference.
 - Never use em dashes or smart quotes inside PowerShell 5.1 string literals -- 5.1 reads
@@ -60,7 +60,7 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
   (e.g. a mocked call keyed to an exact argument value that a change elsewhere no
   longer supplies), otherwise caught only by CI after a full review-loop round trip.
   Exception: a push whose commits touch nothing under `src/`, `tests/`, `.githooks/`,
-  `.github/workflows/`, `.github/scripts/`, a `.csproj`/`.props`/`.targets`/`.sln`/`.slnx`
+  `.github/workflows/`, `.github/scripts/`, a `.csproj`/`.props`/`.targets`/`.sln`/`.slnx`/`.sh`
   file, or the root `global.json`/`nuget.config`/`.editorconfig`/`coverlet.runsettings`/
   `Directory.Build.rsp`/`.globalconfig`/`.config/dotnet-tools.json` (docs, README, etc.) skips the test
   run and prints why instead of paying the full suite's cost for a diff that cannot
