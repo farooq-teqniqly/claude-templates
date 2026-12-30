@@ -198,10 +198,8 @@ jobs:
       SONAR_ORGANIZATION: farooq-teqniqly
       # Coverage-only exclusions: these files are still analyzed for issues, they just
       # do not count toward the coverage metric. All .js is excluded (not only
-      # wwwroot/js/) because the JavaScript in a .NET app is browser-delivered --
-      # Blazor's service-worker glue, Bootstrap, and similar -- and no .NET test can
-      # execute it. A narrower wwwroot/js/ pattern misses files that sit at the
-      # wwwroot root, such as service-worker.published.js.
+      # wwwroot/js/) because the JavaScript in a .NET app is browser-delivered and no
+      # .NET test can execute it.
       SONAR_EXCLUSIONS: "**/*.Tests/**,**/*.ArchitectureTests/**,**/samples/**,**/*.py,**/Scripts/*.sql,**/*.js"
       # Optional: comma-separated globs removed from analysis entirely (unlike the
       # coverage-only list above). Set for repos with non-app HTML/docs that Sonar's

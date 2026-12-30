@@ -17,39 +17,16 @@ BeforeDiscovery {
         }
         Pins = @("TngTech.ArchUnitNET", "TngTech.ArchUnitNET.xUnitV3")
     }
-    $blazor = @{
-        Projects = @("src/Demo.Blazor", "tests/Demo.Blazor.Tests")
-        References = @{
-            "src/Demo.Blazor" = @("Demo.Application")
-            "tests/Demo.Blazor.Tests" = @("Demo.Blazor")
-        }
-        Pins = @("bunit", "Microsoft.AspNetCore.Components.WebAssembly")
-    }
-    $aspire = @{ Projects = @("src/Demo.AppHost"); References = @{}; Pins = @() }
     $none = @{
         Projects = @("src/Demo", "tests/Demo.Tests")
         References = @{ "tests/Demo.Tests" = @("Demo") }
         Pins = @()
     }
 
-    function Merge-Layout($parts) {
-        $merged = @{ Projects = @(); References = @{}; Pins = @() }
-        foreach ($p in $parts) {
-            $merged.Projects += $p.Projects
-            $merged.Pins += $p.Pins
-            foreach ($k in $p.References.Keys) { $merged.References[$k] = $p.References[$k] }
-        }
-        $merged
-    }
-
     # One row per flag permutation; a new flag only needs one more row.
     $permutations = @(
         @{ Name = "no flags"; Flags = @(); Layout = $none }
         @{ Name = "-IncludeDdd"; Flags = @("-IncludeDdd"); Layout = $ddd }
-        @{ Name = "-IncludeBlazorUi"; Flags = @("-IncludeBlazorUi"); Layout = (Merge-Layout @($ddd, $blazor)) }
-        @{ Name = "-IncludeAspire"; Flags = @("-IncludeAspire"); Layout = (Merge-Layout @($none, $aspire)) }
-        @{ Name = "-IncludeDdd -IncludeAspire"; Flags = @("-IncludeDdd", "-IncludeAspire"); Layout = (Merge-Layout @($ddd, $aspire)) }
-        @{ Name = "all flags"; Flags = @("-IncludeDdd", "-IncludeBlazorUi", "-IncludeAspire"); Layout = (Merge-Layout @($ddd, $blazor, $aspire)) }
     )
 }
 
@@ -136,117 +113,6 @@ Describe "Initialize-Project.ps1 with <Name>" -ForEach $permutations {
         $script:second.Output | Should -Match "Skipped \d+ existing"
         # The snapshot excludes bin/obj, so the build above does not disturb it.
         (Get-Snapshot $script:dir) | Should -Be $script:snapshot
-    }
-}
-
-Describe "Initialize-Project.ps1 -IncludeBlazorUi asset delivery" {
-    BeforeAll {
-        $script:dir = New-TempDir
-        $script:run = Invoke-Init $script:dir @("-IncludeBlazorUi")
-        $script:wwwroot = Join-Path $script:dir "src/Demo.Blazor/wwwroot"
-        $script:html = Get-Content (Join-Path $script:wwwroot "index.html") -Raw
-    }
-    AfterAll { Remove-Item $script:dir -Recurse -Force -ErrorAction SilentlyContinue }
-
-    It "scaffolds successfully" {
-        $script:run.ExitCode | Should -Be 0 -Because $script:run.Output
-    }
-
-    It "pins Bootstrap to an exact CDN version with an SRI hash and crossorigin" {
-        $script:html | Should -Match 'href="https://cdn\.jsdelivr\.net/npm/bootstrap@\d+\.\d+\.\d+/[^"]+"\s+integrity="sha384-[A-Za-z0-9+/=]+"\s+crossorigin="anonymous"'
-    }
-
-    It "does not link or vendor a local Bootstrap copy" {
-        $script:html | Should -Not -Match 'lib/bootstrap'
-        (Join-Path $script:wwwroot "lib") | Should -Not -Exist
-    }
-}
-
-Describe "Initialize-Project.ps1 -IncludeBlazorUi -IncludeAspire AppHost wiring" {
-    BeforeAll {
-        $script:dir = New-TempDir
-        $script:run = Invoke-Init $script:dir @("-IncludeBlazorUi", "-IncludeAspire")
-        $script:appHost = Join-Path $script:dir "src/Demo.AppHost"
-        $script:snapshot = Get-Snapshot $script:dir
-        $script:rerun = Invoke-Init $script:dir @("-IncludeBlazorUi", "-IncludeAspire")
-    }
-    AfterAll { Remove-Item $script:dir -Recurse -Force -ErrorAction SilentlyContinue }
-
-    It "scaffolds successfully" {
-        $script:run.ExitCode | Should -Be 0 -Because $script:run.Output
-    }
-
-    It "references the Blazor project from the AppHost" {
-        $proj = [xml](Get-Content (Join-Path $script:appHost "Demo.AppHost.csproj") -Raw)
-        $refs = @($proj.SelectNodes("//ProjectReference") | ForEach-Object { ($_.GetAttribute("Include") -split '[\\/]')[-1] })
-        $refs | Should -Be @("Demo.Blazor.csproj")
-    }
-
-    It "adds the Blazor project as an AppHost resource" {
-        (Get-Content (Join-Path $script:appHost "Program.cs") -Raw) |
-            Should -Match ([regex]::Escape('builder.AddProject<Projects.Demo_Blazor>("blazor");'))
-    }
-
-    It "builds the solution with the wiring in place" {
-        $out = & dotnet build (Join-Path $script:dir "Demo.slnx") 2>&1 | Out-String
-        $LASTEXITCODE | Should -Be 0 -Because $out
-    }
-
-    It "makes no changes on a second run" {
-        $script:rerun.ExitCode | Should -Be 0
-        (Get-Snapshot $script:dir) | Should -Be $script:snapshot
-    }
-}
-
-Describe "Initialize-Project.ps1 -IncludeAspire alone leaves the AppHost unwired" {
-    BeforeAll {
-        $script:dir = New-TempDir
-        $script:run = Invoke-Init $script:dir @("-IncludeAspire")
-    }
-    AfterAll { Remove-Item $script:dir -Recurse -Force -ErrorAction SilentlyContinue }
-
-    It "adds no project reference or resource" {
-        $script:run.ExitCode | Should -Be 0 -Because $script:run.Output
-        (Get-Content (Join-Path $script:dir "src/Demo.AppHost/Demo.AppHost.csproj") -Raw) | Should -Not -Match "ProjectReference"
-        (Get-Content (Join-Path $script:dir "src/Demo.AppHost/Program.cs") -Raw) | Should -Not -Match "AddProject"
-    }
-}
-
-Describe "Initialize-Project.ps1 with a pre-existing AppHost Program.cs and -IncludeBlazorUi" {
-    BeforeAll {
-        $script:dir = New-TempDir
-        $appHost = Join-Path $script:dir "src/Demo.AppHost"
-        New-Item -ItemType Directory -Path $appHost -Force | Out-Null
-        $script:custom = "// Add project resources here`nbuilder.AddProject<Projects.Other>(`"other`");`n"
-        [System.IO.File]::WriteAllText((Join-Path $appHost "Program.cs"), $script:custom)
-        $script:run = Invoke-Init $script:dir @("-IncludeBlazorUi", "-IncludeAspire")
-    }
-    AfterAll { Remove-Item $script:dir -Recurse -Force -ErrorAction SilentlyContinue }
-
-    It "leaves Program.cs and the new AppHost project unwired and reports it" {
-        $script:run.ExitCode | Should -Be 0 -Because $script:run.Output
-        [System.IO.File]::ReadAllText((Join-Path $script:dir "src/Demo.AppHost/Program.cs")) | Should -Be $script:custom
-        (Get-Content (Join-Path $script:dir "src/Demo.AppHost/Demo.AppHost.csproj") -Raw) | Should -Not -Match "ProjectReference"
-        $script:run.Output | Should -Match "Blazor not wired"
-    }
-}
-
-Describe "Initialize-Project.ps1 with a pre-existing AppHost and -IncludeBlazorUi" {
-    BeforeAll {
-        $script:dir = New-TempDir
-        $appHost = Join-Path $script:dir "src/Demo.AppHost"
-        New-Item -ItemType Directory -Path $appHost -Force | Out-Null
-        $script:custom = "// hand-written`nvar x = 1;`n"
-        [System.IO.File]::WriteAllText((Join-Path $appHost "Program.cs"), $script:custom)
-        Copy-Item (Join-Path (Split-Path $script:ScriptPath -Parent) "aspire/AppHost.csproj") (Join-Path $appHost "Demo.AppHost.csproj")
-        $script:run = Invoke-Init $script:dir @("-IncludeBlazorUi", "-IncludeAspire")
-    }
-    AfterAll { Remove-Item $script:dir -Recurse -Force -ErrorAction SilentlyContinue }
-
-    It "does not modify the existing AppHost" {
-        $script:run.ExitCode | Should -Be 0 -Because $script:run.Output
-        [System.IO.File]::ReadAllText((Join-Path $script:dir "src/Demo.AppHost/Program.cs")) | Should -Be $script:custom
-        (Get-Content (Join-Path $script:dir "src/Demo.AppHost/Demo.AppHost.csproj") -Raw) | Should -Not -Match "ProjectReference"
     }
 }
 
@@ -590,12 +456,10 @@ Describe "Initialize-Project.ps1 -Stack js argument validation" {
         }
     }
 
-    It "rejects <Flag> with -Stack js" -ForEach @(
-        @{ Flag = "-IncludeDdd" }, @{ Flag = "-IncludeBlazorUi" }, @{ Flag = "-IncludeAspire" }
-    ) {
-        $r = Invoke-Rejected @("-ProjectName", "demo", "-Stack", "js", $Flag)
+    It "rejects -IncludeDdd with -Stack js" {
+        $r = Invoke-Rejected @("-ProjectName", "demo", "-Stack", "js", "-IncludeDdd")
         $r.ExitCode | Should -Not -Be 0
-        $r.Output | Should -Match "\.NET modules"
+        $r.Output | Should -Match "\.NET module"
         $r.Files | Should -BeNullOrEmpty
     }
 

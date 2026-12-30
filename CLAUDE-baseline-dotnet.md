@@ -248,10 +248,6 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
 - `HttpMessageHandler.SendAsync` is `protected`, so NSubstitute can't intercept it -- fake
   `HttpClient` through a test handler that exposes a public abstract `MockSendAsync` and
   seals `SendAsync` to delegate to it.
-- Blazor components: **bUnit + xUnit** for component tests; mock the service boundary with
-  NSubstitute; simulate auth via `TestAuthorizationContext` (`bunit.web`). Do not re-prove
-  database behavior through UI tests -- that is Testcontainers territory. Playwright, if
-  ever, is a separate smoke-test layer in its own project.
 
 ## Configuration and secrets
 
