@@ -41,7 +41,17 @@ Describe "Starter workflow <Name> gating" -ForEach $ci {
         $script:text | Should -Match '(?m)^  push:\n    branches: \[main\]\n  pull_request:'
     }
 
+    It "treats a shell script anywhere as code, in CI and in pre-push" {
+        $hook = Get-Content (Join-Path (Split-Path $Path -Parent) "../../.githooks/pre-push") -Raw
+        $pattern = [regex]::Match($hook, "(?m)^code_pattern='(.+)'$").Groups[1].Value
+
+        $script:text | Should -Match ([regex]::Escape('- "**/*.sh"'))
+        "tools/deploy.sh" | Should -Match $pattern
+        "docs/notes.md" | Should -Not -Match $pattern
+    }
+
     It "cancels superseded runs on pull requests only" {
+        $script:text | Should -Match "github\.event_name == 'pull_request' && github\.ref \|\| github\.run_id"
         $script:text | Should -Match "cancel-in-progress: \`$\{\{ github\.event_name == 'pull_request' \}\}"
     }
 }
