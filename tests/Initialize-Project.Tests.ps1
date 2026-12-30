@@ -116,6 +116,61 @@ Describe "Initialize-Project.ps1 with <Name>" -ForEach $permutations {
     }
 }
 
+Describe "Initialize-Project.ps1 skills setup for <Name>" -ForEach @(
+    @{ Name = ".NET"; Flags = @() }
+    @{ Name = "-Stack js"; Flags = @("-Stack", "js", "-AppType", "api") }
+) {
+    BeforeAll {
+        $script:dir = New-TempDir
+        $script:result = Invoke-Init $script:dir $Flags
+    }
+    AfterAll { Remove-Item $script:dir -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It "enables the mattpocock-skills plugin from a pinned marketplace" {
+        $script:result.ExitCode | Should -Be 0 -Because $script:result.Output
+        $settings = Get-Content (Join-Path $script:dir ".claude/settings.json") -Raw | ConvertFrom-Json
+        $settings.enabledPlugins."mattpocock-skills@mattpocock" | Should -BeTrue
+        $settings.extraKnownMarketplaces.mattpocock.source.repo | Should -Be "mattpocock/skills"
+        $settings.extraKnownMarketplaces.mattpocock.source.ref | Should -Match "^[0-9a-f]{40}$"
+    }
+
+    It "points CLAUDE.md at agent docs that exist" {
+        $claude = Get-Content (Join-Path $script:dir "CLAUDE.md") -Raw
+        $claude | Should -Match "(?m)^## Agent skills$"
+        $links = [regex]::Matches($claude, "docs/agents/[a-z-]+\.md") | ForEach-Object { $_.Value }
+        $links | Should -HaveCount 3
+        $links | ForEach-Object { Join-Path $script:dir $_ | Should -Exist }
+    }
+
+    It "ships nothing from OpenSpec" {
+        Get-ChildItem $script:dir -Recurse -File -Force |
+            Where-Object { $_.FullName -notmatch '[\\/](node_modules|bin|obj|\.git)[\\/]' } |
+            Select-String -Pattern "openspec|opsx" -List | Should -BeNullOrEmpty
+    }
+}
+
+Describe "Initialize-Project.ps1 with a pre-existing .claude/settings.json" {
+    BeforeAll {
+        $script:dir = New-TempDir
+        $script:settingsPath = Join-Path $script:dir ".claude/settings.json"
+        New-Item -ItemType Directory -Path (Split-Path $script:settingsPath -Parent) -Force | Out-Null
+    }
+    AfterAll { Remove-Item $script:dir -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It "keeps the file and <Case>" -ForEach @(
+        @{ Case = "says how to enable the plugin when it is missing"; Json = '{ "permissions": {} }'; Hint = $true }
+        @{ Case = "gives no hint when the plugin is listed"; Json = '{ "enabledPlugins": { "mattpocock-skills@mattpocock": true } }'; Hint = $false }
+    ) {
+        [System.IO.File]::WriteAllText($script:settingsPath, $Json)
+
+        $result = Invoke-Init $script:dir @()
+
+        $result.ExitCode | Should -Be 0 -Because $result.Output
+        [System.IO.File]::ReadAllText($script:settingsPath) | Should -Be $Json
+        ($result.Output -match "extraKnownMarketplaces") | Should -Be $Hint
+    }
+}
+
 Describe "Initialize-Project.ps1 with pre-existing files" {
     BeforeAll {
         $script:dir = New-TempDir

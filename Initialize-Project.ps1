@@ -3,9 +3,9 @@
     Bootstraps a new (or existing) repo with the claude-templates .NET or vanilla JS baseline.
 
 .DESCRIPTION
-    Copies the starter files (build props, hooks, .editorconfig, .claude skills and
-    commands) and the baseline CLAUDE conventions into a target repo, replacing the
-    {{PROJECT_NAME}} placeholder. Existing files in the target are never overwritten;
+    Copies the starter files (build props, hooks, .editorconfig, the .claude plugin
+    settings and docs/agents) and the baseline CLAUDE conventions into a target repo,
+    replacing the {{PROJECT_NAME}} placeholder. Existing files in the target are never overwritten;
     they are reported and skipped. Optionally composes the DDD module.
     With -Stack js it instead scaffolds a framework-free JavaScript project (see -AppType).
 
@@ -409,10 +409,10 @@ function Copy-Tree {
     }
 }
 
-# Plain JS projects share the stack-neutral parts of the starter (OpenSpec skills and commands,
-# the Conventional Commits hook, line-ending rules, the allowlist-sync scripts, the OpenSpec
-# archive check) and take everything else from starter-js/.
-$sharedStarterPattern = '^(\.claude/|\.githooks/commit-msg$|\.gitattributes$|\.github/scripts/|\.github/workflows/openspec-archive-check\.yml$)'
+# Plain JS projects share the stack-neutral parts of the starter (the skills plugin settings and
+# docs/agents, the Conventional Commits hook, line-ending rules, the allowlist-sync scripts)
+# and take everything else from starter-js/.
+$sharedStarterPattern = '^(\.claude/|docs/agents/|\.githooks/commit-msg$|\.gitattributes$|\.github/scripts/)'
 $jsIncludeUi = ($Stack -eq "js") -and ($AppType -ne "api")
 $createdPackageJson = $false
 
@@ -482,6 +482,11 @@ if ($Stack -eq "js") {
     Copy-Tree -SourceRoot (Join-Path $templateRoot "starter-js")
 } else {
     Copy-Tree -SourceRoot $starter
+}
+
+$settingsJson = Join-Path $TargetDir ".claude/settings.json"
+if (-not [System.IO.File]::ReadAllText($settingsJson).Contains("mattpocock-skills@mattpocock")) {
+    $skipped += "$settingsJson (add the extraKnownMarketplaces and enabledPlugins entries from the template's starter/.claude/settings.json)"
 }
 
 # 2. Baseline conventions, with placeholder replacement.
@@ -616,6 +621,9 @@ if ($Stack -ne "dotnet") {
 $claudeMd = Join-Path $TargetDir "CLAUDE.md"
 if (Test-Path $claudeMd) {
     $skipped += "$claudeMd (add '@CLAUDE-baseline.md' import manually)"
+    if (-not [System.IO.File]::ReadAllText($claudeMd).Contains("## Agent skills")) {
+        $skipped += "$claudeMd (run /mattpocock-skills:setup-matt-pocock-skills to add its '## Agent skills' section)"
+    }
 } else {
     $lines = @(
         "# $ProjectName conventions",
@@ -635,7 +643,21 @@ if (Test-Path $claudeMd) {
         "",
         "## Project-specific rules",
         "",
-        "TODO: rules that apply only to this repo. Do not duplicate baseline content here."
+        "TODO: rules that apply only to this repo. Do not duplicate baseline content here.",
+        "",
+        "## Agent skills",
+        "",
+        "### Issue tracker",
+        "",
+        "GitHub Issues, read and written through ``gh api``. See ``docs/agents/issue-tracker.md``.",
+        "",
+        "### Triage labels",
+        "",
+        "The five default labels. See ``docs/agents/triage-labels.md``.",
+        "",
+        "### Domain docs",
+        "",
+        "Single-context. See ``docs/agents/domain.md``."
     )
     [System.IO.File]::WriteAllText($claudeMd, (($lines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding($false)))
     $copied += $claudeMd

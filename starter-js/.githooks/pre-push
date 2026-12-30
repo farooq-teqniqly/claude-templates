@@ -8,7 +8,7 @@
 # CLAUDE-baseline.md's "git hooks" bullet.
 #
 # Exception: when every commit being pushed touches only non-code files (docs,
-# OpenSpec artifacts, README, gitignored scratch files), the diff cannot break a test
+# README, gitignored scratch files), the diff cannot break a test
 # -- skip the suite and say why instead of paying its full cost for zero safety gain.
 set -e
 

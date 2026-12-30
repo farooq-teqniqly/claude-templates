@@ -1,7 +1,6 @@
 node_modules/
 coverage/
 package-lock.json
-openspec/
 .claude/
 *.md
 .wrangler/
