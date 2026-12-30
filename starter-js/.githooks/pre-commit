@@ -86,6 +86,37 @@ reject_partially_staged() {
 	return 1
 }
 
+# Reminder only, never blocks: a commit that changes the project's shape without touching any
+# doc may have made one stale. See "Keeping docs current" in CLAUDE-baseline.md. Each command
+# substitution that can fail ends in `|| true`, because set -e would abort the hook.
+docs_reminder() {
+	[ -z "$(git diff --cached --name-only -- '*.md')" ] || return 0
+
+	reason=$(git -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=A -- src tests |
+		while IFS= read -r file; do
+			dir=$(dirname "$file")
+			git cat-file -e "HEAD:$dir" 2>/dev/null && continue
+			printf 'new directory %s' "$dir"
+			break
+		done) || true
+	[ -n "$reason" ] || reason=$(git -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=D -- src tests |
+		while IFS= read -r file; do
+			dir=$(dirname "$file")
+			[ -z "$(git ls-files --cached -- "$dir")" ] || continue
+			printf 'removed directory %s' "$dir"
+			break
+		done) || true
+	if [ -z "$reason" ] && [ -n "$(git diff --cached --name-only -- '.githooks/' 'package.json' '.nvmrc' 'wrangler.jsonc' 'eslint.config.*' 'vitest.config.*')" ]; then
+		reason="tooling change"
+	fi
+
+	[ -z "$reason" ] ||
+		printf 'warning: %s, but no README or other doc is staged. Check the docs for drift.\n' "$reason" >&2
+	return 0
+}
+
+docs_reminder
+
 reject_partially_staged '*.js' '*.mjs' '*.cjs' '*.json' '*.jsonc' '*.css' '*.html' '*.yml' '*.yaml' \
 	'*.sh' '.githooks/*'
 

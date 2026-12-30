@@ -181,6 +181,119 @@ Describe "pre-commit hook: <Name>" -ForEach $variants {
     }
 }
 
+Describe "docs reminder: <Name>" -ForEach @(
+    @{ Name = "starter (.NET)"; Hook = "starter/.githooks/pre-commit"; Config = "global.json" }
+    @{ Name = "starter-js"; Hook = "starter-js/.githooks/pre-commit"; Config = "package.json" }
+) {
+    BeforeEach {
+        $script:dir = New-HookRepo $Hook
+        Add-Stubs $script:dir
+        Write-Lf (Join-Path $script:dir "src/old/a.txt") "one`n"
+        Write-Lf (Join-Path $script:dir "README.md") "one`n"
+        & git -C $script:dir add -A
+        (Invoke-Commit $script:dir).ExitCode | Should -Be 0
+    }
+    AfterEach { Remove-Item $script:dir -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It "warns without blocking when a commit <Case> and stages no doc" -ForEach @(
+        @{ Case = "adds a source directory"; Path = "src/new/b.txt"; Reason = "new directory src/new" }
+        @{ Case = "removes a source directory"; Path = $null; Reason = "removed directory src/old" }
+        @{ Case = "changes tooling"; Path = "<config>"; Reason = "tooling change" }
+    ) {
+        if ($Path) {
+            Write-Lf (Join-Path $script:dir $Path.Replace("<config>", $Config)) "{}`n"
+        } else {
+            Remove-Item (Join-Path $script:dir "src/old") -Recurse
+        }
+        & git -C $script:dir add -A
+
+        $r = Invoke-Commit $script:dir
+
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $r.Output | Should -Match "warning: $Reason"
+    }
+
+    It "stays quiet when <Case>" -ForEach @(
+        @{ Case = "a doc is staged too"; Files = @("src/new/b.txt", "README.md") }
+        @{ Case = "the project's shape is unchanged"; Files = @("src/old/b.txt") }
+    ) {
+        $Files | ForEach-Object { Write-Lf (Join-Path $script:dir $_) "two`n" }
+        & git -C $script:dir add -A
+
+        $r = Invoke-Commit $script:dir
+
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $r.Output | Should -Not -Match "warning:"
+    }
+}
+
+Describe "pre-push hook: starter (.NET)" {
+    BeforeEach {
+        $script:dir = New-HookRepo "starter/.githooks/pre-commit"
+        $hook = [System.IO.File]::ReadAllText((Join-Path $script:RepoRoot "starter/.githooks/pre-push"))
+        $hookPath = Join-Path $script:dir ".git/test-hooks/pre-push"
+        Write-Lf $hookPath $hook.Replace("{{PROJECT_NAME}}", "Demo")
+        # Logs what is on disk where the tests run, and fails when the source says so.
+        $log = (Join-Path $script:dir ".git/tool.log").Replace("\", "/")
+        $stub = Join-Path $script:dir ".git/bin/dotnet"
+        Write-Lf $stub "#!/bin/sh`necho `"`$* : `$(cat src/a.txt) : `$(ls src | tr '\n' ' ')`" >>'$log'`n! grep -q broken src/a.txt`n"
+        if (-not $IsWindows) { & chmod +x $hookPath $stub }
+        $script:remote = "$($script:dir)-remote"
+        & git init -q --bare $script:remote
+        & git -C $script:dir remote add origin $script:remote
+        Write-Lf (Join-Path $script:dir "src/a.txt") "committed`n"
+        & git -C $script:dir add -A
+        & git -C $script:dir commit -q --no-verify -m "test: one"
+
+        function Invoke-Push([string] $Dir) {
+            $savedPath = $env:PATH
+            $env:PATH = (Join-Path $Dir ".git/bin") + [System.IO.Path]::PathSeparator + $env:PATH
+            try {
+                $output = & git -C $Dir push origin HEAD:refs/heads/topic 2>&1 | Out-String
+                [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
+            } finally {
+                $env:PATH = $savedPath
+            }
+        }
+    }
+    AfterEach { Remove-Item $script:dir, $script:remote -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It "tests the pushed commit, not the working tree" {
+        Write-Lf (Join-Path $script:dir "src/a.txt") "uncommitted`n"
+        Write-Lf (Join-Path $script:dir "src/untracked.txt") "x`n"
+
+        $r = Invoke-Push $script:dir
+
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        Get-ToolLog $script:dir | Should -BeExactly "test Demo.slnx --configuration Release : committed : a.txt "
+    }
+
+    It "refuses a broken commit that the working tree has fixed, and cleans up" {
+        Write-Lf (Join-Path $script:dir "src/a.txt") "broken`n"
+        & git -C $script:dir commit -qa --no-verify -m "test: two"
+        Write-Lf (Join-Path $script:dir "src/a.txt") "fixed`n"
+
+        $r = Invoke-Push $script:dir
+
+        $r.ExitCode | Should -Not -Be 0
+        @(& git -C $script:dir worktree list).Count | Should -Be 1
+    }
+
+    It "skips the suite when only docs are pushed" {
+        (Invoke-Push $script:dir).ExitCode | Should -Be 0
+        Remove-Item (Join-Path $script:dir ".git/tool.log")
+        Write-Lf (Join-Path $script:dir "README.md") "docs`n"
+        & git -C $script:dir add -- README.md
+        & git -C $script:dir commit -q --no-verify -m "docs: readme"
+
+        $r = Invoke-Push $script:dir
+
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $r.Output | Should -Match "docs-only push"
+        Get-ToolLog $script:dir | Should -BeNullOrEmpty
+    }
+}
+
 Describe "commit-msg hook" {
     BeforeAll { $script:dir = New-HookRepo "starter/.githooks/pre-commit" }
     AfterAll { Remove-Item $script:dir -Recurse -Force -ErrorAction SilentlyContinue }

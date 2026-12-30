@@ -26,6 +26,7 @@ pr-center, cloudfare-identity, and others).
 | `CLAUDE-domain-driven-design.md` | Optional module: domain modeling principles. |
 | `starter/` | Files copied into a new repo: `Directory.Build.props`, `Directory.Packages.props`, `global.json`, `nuget.config`, `coverlet.runsettings`, `.config/dotnet-tools.json`, `.editorconfig`, `.gitattributes`, `.pr_agent.toml`, `.githooks/` (Conventional Commits and attribution, CSharpier, workflow/shell lint, and full-suite pre-push hooks), `.github/` (CI below), `.claude/settings.json` and `docs/agents/` (both below). |
 | `starter/.claude/settings.json` | Enables the `mattpocock-skills` plugin (see [Skills and workflow](#skills-and-workflow)). |
+| `starter/.claude/skills/pr-review-loop/` | Skill that waits for the review bots and CI on a pull request, then fixes or answers each finding (see [Skills and workflow](#skills-and-workflow)). |
 | `starter/docs/agents/` | Configuration those skills read: issue tracker, triage labels, domain docs. |
 | `starter/.github/workflows/` | `ci.yaml` (build, test, SonarCloud quality gate, actionlint/ShellCheck workflow lint; skips docs-only PRs via a path allowlist), `pr-description.yaml` (rejects default tool attribution in a PR description) and `docs-lint.yaml` (markdownlint-cli2 with the rules in `starter/.markdownlint-cli2.yaml`; runs on every PR and push to `main`, docs-only ones included). |
 | `CLAUDE-baseline-js.md` | Shared vanilla JavaScript conventions (Node 22+, ES modules, Vitest, ESLint/Prettier, commits). `{{PROJECT_NAME}}` is replaced at bootstrap. Used by `-Stack js`. |
@@ -134,6 +135,9 @@ The usual path from idea to merged code:
    `docs/adr/`.
 2. `/mattpocock-skills:to-spec`, then `/mattpocock-skills:to-tickets` -- publish the spec and its tickets as GitHub issues.
 3. `/mattpocock-skills:implement <issue>` -- one ticket per fresh session, test first.
+4. `/pr-review-loop` -- after opening the pull request, work through the bot findings and CI until it
+   is ready for you to merge. It needs [jq](https://jqlang.org/download/) on `PATH`. Remove the bots
+   you do not use from `.claude/skills/pr-review-loop/reviewers.txt`.
 
 `docs/agents/` tells the skills where issues, labels and domain docs live. It is already filled
 in for GitHub Issues with a single domain context; run
@@ -178,7 +182,7 @@ They scaffold into temp directories and call the real dotnet CLI, so you need th
 version pinned in `starter/global.json` (10.0.300 or a later feature band) on `PATH`. The
 `-Stack js` tests also run `npm install`, lint, format check, tests and the Worker build in
 each scaffold, so they need Node.js 22 or newer and network access. CI runs them on Linux with
-Pester 5.7.1.
+Pester 5.7.1. The `pr-review-loop` tests in `tests/Pr-Review-Loop.Tests.ps1` need `bash` and `jq`.
 
 ```powershell
 # One-time: install Pester 5 (the Windows PowerShell 5.1 built-in is Pester 3 and won't work)

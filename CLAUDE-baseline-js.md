@@ -196,6 +196,16 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
 - Read `process.env` in one place (a config module) and pass values in; do not sprinkle
   `process.env` reads through the code.
 
+## Keeping docs current
+
+- Docs change in the same commit as the code that makes them stale, never in a follow-up. Before each
+  commit, check the staged diff against `README.md`, `docs/` and the `CLAUDE*.md` files, and fix
+  every statement it makes false or incomplete.
+- Link to the source of truth instead of restating it, so there is less to drift.
+- `pre-commit` prints a warning when the project's shape changes with no doc staged. It is a prompt
+  to check, not proof either way.
+- If nothing needs updating, say so when summarizing the work.
+
 ## Commits and pull requests
 
 - **Conventional Commits**, enforced by the `.githooks/commit-msg` hook:
