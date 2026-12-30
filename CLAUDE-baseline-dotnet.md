@@ -60,7 +60,7 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
   Exception: a push whose commits touch nothing under `src/`, `tests/`, `.githooks/`,
   `.github/workflows/`, `.github/scripts/`, a `.csproj`/`.props`/`.targets`/`.sln`/`.slnx`
   file, or the root `global.json`/`nuget.config`/`.editorconfig`/`coverlet.runsettings`/
-  `Directory.Build.rsp`/`.globalconfig`/`.config/dotnet-tools.json` (docs, OpenSpec artifacts, README, etc.) skips the test
+  `Directory.Build.rsp`/`.globalconfig`/`.config/dotnet-tools.json` (docs, README, etc.) skips the test
   run and prints why instead of paying the full suite's cost for a diff that cannot
   break a test -- `global.json`/`nuget.config`/`.editorconfig` are treated as code for
   this check since they drive SDK selection, package restore, and (with
@@ -272,7 +272,7 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
 - AI-assisted commits carry a `Co-Authored-By: Claude <model name> <noreply@anthropic.com>`
   trailer naming the model actually in use -- never hardcode a model name in docs or
   templates.
-- **After finishing a batch of work (e.g. an OpenSpec `tasks.md` batch), stop and wait for
+- **After finishing a batch of work (e.g. a ticket), stop and wait for
   explicit approval before committing.** Green tests are not approval. This does not apply
   when the user's own message for that turn asks for a commit ("commit and do X") -- that
   request is itself the approval.
@@ -289,12 +289,6 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
   commits never land on `main`. Before deleting one, confirm the content actually shipped
   with `git diff --stat main <branch>` (empty output). Do not trust `-d` to refuse: it will
   refuse a perfectly merged branch here, and `-D` alone proves nothing.
-- When the repo uses OpenSpec, **archive a change in the same PR that ships it** --
-  `openspec archive <name> -y` before merge, never deferred to a follow-up PR. The
-  `openspec-archive-check` workflow fails any PR that leaves a change under
-  `openspec/changes/`, whatever state its `tasks.md` is in -- checkboxes are
-  self-reported and too easy to leave stale to gate a merge. In-progress work stays
-  on its branch; a change too large for one PR is split into separate changes.
 
 ## Optional modules
 

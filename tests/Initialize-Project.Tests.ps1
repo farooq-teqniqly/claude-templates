@@ -250,6 +250,39 @@ Describe "Initialize-Project.ps1 with a pre-existing AppHost and -IncludeBlazorU
     }
 }
 
+Describe "Initialize-Project.ps1 skills setup for <Name>" -ForEach @(
+    @{ Name = ".NET"; Flags = @() }
+    @{ Name = "-Stack js"; Flags = @("-Stack", "js", "-AppType", "api") }
+) {
+    BeforeAll {
+        $script:dir = New-TempDir
+        $script:result = Invoke-Init $script:dir $Flags
+    }
+    AfterAll { Remove-Item $script:dir -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It "enables the mattpocock-skills plugin from a pinned marketplace" {
+        $script:result.ExitCode | Should -Be 0 -Because $script:result.Output
+        $settings = Get-Content (Join-Path $script:dir ".claude/settings.json") -Raw | ConvertFrom-Json
+        $settings.enabledPlugins."mattpocock-skills@mattpocock" | Should -BeTrue
+        $settings.extraKnownMarketplaces.mattpocock.source.repo | Should -Be "mattpocock/skills"
+        $settings.extraKnownMarketplaces.mattpocock.source.ref | Should -Match "^v\d+\.\d+\.\d+$"
+    }
+
+    It "points CLAUDE.md at agent docs that exist" {
+        $claude = Get-Content (Join-Path $script:dir "CLAUDE.md") -Raw
+        $claude | Should -Match "(?m)^## Agent skills$"
+        $links = [regex]::Matches($claude, "docs/agents/[a-z-]+\.md") | ForEach-Object { $_.Value }
+        $links | Should -HaveCount 3
+        $links | ForEach-Object { Join-Path $script:dir $_ | Should -Exist }
+    }
+
+    It "ships nothing from OpenSpec" {
+        Get-ChildItem $script:dir -Recurse -File -Force |
+            Where-Object { $_.FullName -notmatch '[\\/](node_modules|bin|obj|\.git)[\\/]' } |
+            Select-String -Pattern "openspec|opsx" -List | Should -BeNullOrEmpty
+    }
+}
+
 Describe "Initialize-Project.ps1 with pre-existing files" {
     BeforeAll {
         $script:dir = New-TempDir

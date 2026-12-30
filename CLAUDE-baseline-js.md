@@ -47,8 +47,8 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
   touch nothing under `src/`, `tests/`, `.githooks/`, `.github/workflows/`,
   `.github/scripts/`, `scripts/`, or the root build/config files (`package.json`, `package-lock.json`,
   `.npmrc`, `.nvmrc`, `.editorconfig`, `vitest.config.*`, `eslint.config.*`,
-  `.prettierrc*`, `.prettierignore`, `sonar-project.properties`) -- docs, OpenSpec
-  artifacts, README, etc. -- skips the test run and prints why instead of paying the full
+  `.prettierrc*`, `.prettierignore`, `sonar-project.properties`) -- docs,
+  README, etc. -- skips the test run and prints why instead of paying the full
   suite's cost for a diff that cannot break a test.
 - **GitHub Actions workflows and shell scripts are linted, and the linters are required
   tooling** -- [actionlint](https://github.com/rhysd/actionlint/releases) and
@@ -204,7 +204,7 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
 - AI-assisted commits carry a `Co-Authored-By: Claude <model name> <noreply@anthropic.com>`
   trailer naming the model actually in use -- never hardcode a model name in docs or
   templates.
-- **After finishing a batch of work (e.g. an OpenSpec `tasks.md` batch), stop and wait for
+- **After finishing a batch of work (e.g. a ticket), stop and wait for
   explicit approval before committing.** Green tests are not approval. This does not apply
   when the user's own message for that turn asks for a commit ("commit and do X") -- that
   request is itself the approval.

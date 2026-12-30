@@ -47,7 +47,7 @@ jobs:
       # (and still reports a status), so a required check never hangs.
       #
       # Allowlist: only the paths below can change build or test output, so
-      # everything else (markdown, docs/, openspec/, LICENSE, unrecognized config)
+      # everything else (markdown, docs/, LICENSE, unrecognized config)
       # is docs-only. A new build-affecting file type is NOT built until its
       # pattern is added here and to on.push.paths above, so add the pattern in
       # the same PR that introduces the file.
