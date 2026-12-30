@@ -56,7 +56,7 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
   best-effort build target sets it; fallback: `git config core.hooksPath .githooks`).
 - **`pre-push` runs the full solution suite** (`dotnet test {{PROJECT_NAME}}.slnx
   --configuration Release`, matching CI's configuration), not just the changed
-  project's tests -- a fix scoped to one project can silently break a test elsewhere
+  project's tests, on a clean checkout of the pushed commit -- a fix scoped to one project can silently break a test elsewhere
   (e.g. a mocked call keyed to an exact argument value that a change elsewhere no
   longer supplies), otherwise caught only by CI after a full review-loop round trip.
   Exception: a push whose commits touch nothing under `src/`, `tests/`, `.githooks/`,
@@ -259,6 +259,16 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
   `compose.yml`.
 - Endpoint overrides go in `appsettings.json` with sensible defaults in code.
 - `Properties/launchSettings.json` sets `DOTNET_ENVIRONMENT=Development`.
+
+## Keeping docs current
+
+- Docs change in the same commit as the code that makes them stale, never in a follow-up. Before each
+  commit, check the staged diff against `README.md`, `docs/` and the `CLAUDE*.md` files, and fix
+  every statement it makes false or incomplete.
+- Link to the source of truth instead of restating it, so there is less to drift.
+- `pre-commit` prints a warning when the project's shape changes with no doc staged. It is a prompt
+  to check, not proof either way.
+- If nothing needs updating, say so when summarizing the work.
 
 ## Commits and pull requests
 

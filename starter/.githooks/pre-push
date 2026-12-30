@@ -1,11 +1,14 @@
 #!/bin/sh
 #
-# Pre-push hook: run the full solution test suite before every push, not just the
+# Pre-push hook: run the full solution test suite at the tip of each pushed ref, not just the
 # tests for the project touched by the local change. A fix scoped to one project can
 # silently break a test elsewhere (e.g. an NSubstitute stub keyed to an exact argument
 # value that a signature change no longer satisfies); the failure then surfaces only
 # in CI, after a full review-loop round trip. See issue-linking rationale in
-# CLAUDE-baseline-dotnet.md's "git hooks" bullet.
+# CLAUDE-baseline.md's "git hooks" bullet.
+#
+# The tip is checked out into a temporary worktree, so uncommitted or untracked files cannot hide
+# a failure. It has no bin/ or obj/, so each run is a full build.
 #
 # Exception: when every commit being pushed touches only non-code files (docs,
 # README, gitignored scratch files), the diff cannot break a test
@@ -32,10 +35,13 @@ code_pattern='^(src/|tests/|\.githooks/|\.github/(workflows|scripts)/)|\.(csproj
 push_remote=${1:-origin}
 
 all_changed=""
+pushed_shas=""
 force_full_run=0
 # shellcheck disable=SC2034 # local_ref/remote_ref are part of the stdin record format but unused here
 while read -r local_ref local_sha remote_ref remote_sha; do
 	[ "$local_sha" = "$zero_sha" ] && continue
+	pushed_shas="$pushed_shas
+$local_sha"
 	if [ "$remote_sha" = "$zero_sha" ]; then
 		# New ref: diffing against the empty tree makes an ordinary docs-only branch
 		# (based on existing history) look like it changed every tracked file. Prefer
@@ -75,4 +81,21 @@ command -v dotnet >/dev/null 2>&1 || {
 	exit 1
 }
 
-dotnet test {{PROJECT_NAME}}.slnx
+# Git exports GIT_DIR and friends to hooks; without this, a build step or test that runs git in
+# the worktree would act on this repository instead.
+# shellcheck disable=SC2046 # one variable name per word is the point
+unset $(git rev-parse --local-env-vars)
+# A lingering MSBuild node would keep the worktree's files open and block its removal on Windows.
+export MSBUILDDISABLENODEREUSE=1
+
+status=0
+for sha in $(printf '%s\n' "$pushed_shas" | sort -u); do
+	worktree=$(mktemp -d)
+	printf 'running dotnet test on %s\n' "$sha"
+	git worktree add --quiet --detach "$worktree" "$sha"
+	(cd "$worktree" && dotnet test {{PROJECT_NAME}}.slnx --configuration Release) || status=1
+	git worktree remove --force "$worktree" ||
+		printf 'warning: could not remove the temporary worktree %s\n' "$worktree" >&2
+	[ "$status" = 0 ] || break
+done
+exit "$status"
