@@ -6,7 +6,7 @@
     Copies the starter files (build props, hooks, .editorconfig, the .claude plugin
     settings and docs/agents) and the baseline CLAUDE conventions into a target repo,
     replacing the {{PROJECT_NAME}} placeholder. Existing files in the target are never overwritten;
-    they are reported and skipped. Optionally composes the DDD, Blazor UI and Aspire modules.
+    they are reported and skipped. Optionally composes the DDD module.
     With -Stack js it instead scaffolds a framework-free JavaScript project (see -AppType).
 
 .PARAMETER TargetDir
@@ -23,7 +23,7 @@
     "dotnet" (default) or "js". "js" copies the stack-neutral starter files plus starter-js/
     (package.json, ESLint, Prettier, Vitest, Node hooks and CI), the JS baseline, and the
     app scaffold chosen by -AppType, then runs `npm install` to create package-lock.json. The
-    .NET switches (-IncludeDdd, -IncludeBlazorUi, -IncludeAspire) are rejected with it.
+    .NET switch -IncludeDdd is rejected with it.
 
 .PARAMETER AppType
     Only with -Stack js. "frontend" (default): static vanilla JS under src/web, Bootstrap from a
@@ -35,28 +35,12 @@
     target's Directory.Packages.props pins TngTech.ArchUnitNET and
     TngTech.ArchUnitNET.xUnitV3 (added if missing, even when the file already existed).
 
-.PARAMETER IncludeBlazorUi
-    Also copy CLAUDE-blazor-ui.md and import it from CLAUDE.md. Implies -IncludeDdd: the
-    module cross-references it for the outcome types editable-row actions call into. Also
-    ensures the target's Directory.Packages.props pins bunit and the Blazor component
-    packages (added if missing, even when the file already existed).
-
-.PARAMETER IncludeAspire
-    Also copy CLAUDE-aspire.md and import it from CLAUDE.md, scaffold a generic .NET Aspire
-    AppHost under src/<ProjectName>.AppHost (SDK project, launchSettings.json; no resource
-    wiring; with -IncludeBlazorUi, a newly scaffolded AppHost also gets a project reference
-    and an AddProject resource for <ProjectName>.Blazor), and add <ProjectName>.AppHost to
-    the starter ci.yaml SONAR_EXCLUSIONS. The SDK
-    implicitly references Aspire.Hosting.AppHost at its own version, so no package is pinned
-    for it (a central PackageVersion for it would fail restore with NU1009).
-
 .NOTES
     Also scaffolds <ProjectName>.slnx and the projects with the dotnet CLI: src/<ProjectName> and
     tests/<ProjectName>.Tests by default; with -IncludeDdd the Domain/Application/Infrastructure
-    layers, a .Tests project per layer and <ProjectName>.ArchitectureTests; with -IncludeBlazorUi
-    <ProjectName>.Blazor and <ProjectName>.Blazor.Tests; with -IncludeAspire the AppHost is added
-    to the solution. Projects that already exist are skipped, and PackageReference items never
-    carry a Version (Central Package Management).
+    layers, a .Tests project per layer and <ProjectName>.ArchitectureTests. Projects that already
+    exist are skipped, and PackageReference items never carry a Version (Central Package
+    Management).
 
 .EXAMPLE
     .\Initialize-Project.ps1 -TargetDir C:\src\other\my-new-app -ProjectName MyNewApp -IncludeDdd
@@ -80,9 +64,7 @@ param(
     [ValidateSet("frontend", "api", "both")]
     [string] $AppType = "frontend",
 
-    [switch] $IncludeDdd,
-    [switch] $IncludeBlazorUi,
-    [switch] $IncludeAspire
+    [switch] $IncludeDdd
 )
 
 Set-StrictMode -Version Latest
@@ -98,8 +80,8 @@ if ($Stack -eq "js") {
         Write-Error "ProjectName '$ProjectName' is not valid for -Stack js. Use letters, digits, '.', '_' and '-', starting with a letter (e.g. 'cloudflare-identity')."
         exit 1
     }
-    if ($IncludeDdd -or $IncludeBlazorUi -or $IncludeAspire) {
-        Write-Error "-IncludeDdd, -IncludeBlazorUi and -IncludeAspire are .NET modules and cannot be combined with -Stack js."
+    if ($IncludeDdd) {
+        Write-Error "-IncludeDdd is a .NET module and cannot be combined with -Stack js."
         exit 1
     }
 } else {
@@ -111,10 +93,6 @@ if ($Stack -eq "js") {
         Write-Error "-AppType applies only to -Stack js."
         exit 1
     }
-}
-
-if ($IncludeBlazorUi) {
-    $IncludeDdd = $true
 }
 
 if (-not (Test-Path $TargetDir -PathType Container)) {
@@ -379,21 +357,6 @@ function Invoke-Dotnet {
     }
 }
 
-# Versions come only from Directory.Packages.props (CPM). Templates such as blazorwasm emit
-# versioned PackageReference items, which fail restore with NU1008, so strip the attribute.
-function Remove-PackageReferenceVersion {
-    param([string] $ProjectPath)
-    $doc = New-Object System.Xml.XmlDocument
-    $doc.PreserveWhitespace = $true
-    $doc.Load($ProjectPath)
-    $changed = $false
-    foreach ($node in @($doc.SelectNodes("//PackageReference[@Version]"))) {
-        $node.RemoveAttribute("Version")
-        $changed = $true
-    }
-    if ($changed) { $doc.Save($ProjectPath) }
-}
-
 function Add-PackageReference {
     param([string] $ProjectPath, [string[]] $PackageIds)
     $doc = New-Object System.Xml.XmlDocument
@@ -428,30 +391,10 @@ function New-ScaffoldProject {
     Invoke-Dotnet @("new", $Template, "-n", $Name, "-o", $dir, "--no-restore")
     $class1 = Join-Path $dir "Class1.cs"
     if (Test-Path $class1) { Remove-Item $class1 }
-    Remove-PackageReferenceVersion -ProjectPath $csproj
-    # Before anything that can fail (references, packages) so no run leaves vendored assets behind.
-    if ($Template -eq "blazorwasm") { Set-BlazorAssetDelivery -ProjectDir $dir }
     if ($PackageIds.Count -gt 0) { Add-PackageReference -ProjectPath $csproj -PackageIds $PackageIds }
     $script:copied += $csproj
     $script:members += "$Folder/$Name/$Name.csproj"
     return $csproj
-}
-
-# The blazorwasm template vendors Bootstrap under wwwroot/lib and links it locally, which
-# CLAUDE-blazor-ui.md ("Asset delivery") forbids. Swap it for the pinned jsDelivr copy with an
-# SRI hash (same pin as js-app) and drop the vendored files so they cannot drift from it.
-function Set-BlazorAssetDelivery {
-    param([string] $ProjectDir)
-    $index = Join-Path $ProjectDir "wwwroot/index.html"
-    $local = '<link rel="stylesheet" href="lib/bootstrap/dist/css/bootstrap.min.css" />'
-    $pinned = '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous" />'
-    $html = [System.IO.File]::ReadAllText($index)
-    if (-not $html.Contains($local)) {
-        throw "Expected the blazorwasm template's local Bootstrap link in $index; update Set-BlazorAssetDelivery."
-    }
-    [System.IO.File]::WriteAllText($index, $html.Replace($local, $pinned), (New-Object System.Text.UTF8Encoding($false)))
-    $vendored = Join-Path $ProjectDir "wwwroot/lib"
-    if (Test-Path $vendored) { Remove-Item $vendored -Recurse -Force }
 }
 
 # Copies every file under $SourceRoot (optionally only those whose root-relative path matches
@@ -560,58 +503,6 @@ if ($IncludeDdd) {
         Add-PackageVersion -PackageId $id -Version "0.13.4"
     }
 }
-if ($IncludeBlazorUi) {
-    Copy-IfAbsent -Source (Join-Path $templateRoot "CLAUDE-blazor-ui.md") -Destination (Join-Path $TargetDir "CLAUDE-blazor-ui.md")
-    $blazorPackages = [ordered]@{
-        "bunit" = "2.9.0"
-        "Microsoft.AspNetCore.Components.Web" = "10.0.10"
-        "Microsoft.AspNetCore.Components.WebAssembly" = "10.0.10"
-        "Microsoft.AspNetCore.Components.WebAssembly.DevServer" = "10.0.10"
-    }
-    foreach ($id in $blazorPackages.Keys) {
-        Add-PackageVersion -PackageId $id -Version $blazorPackages[$id]
-    }
-}
-
-if ($IncludeAspire) {
-    Copy-IfAbsent -Source (Join-Path $templateRoot "CLAUDE-aspire.md") -Destination (Join-Path $TargetDir "CLAUDE-aspire.md")
-    $appHostDir = Join-Path $TargetDir "src/$ProjectName.AppHost"
-    Copy-IfAbsent -Source (Join-Path $templateRoot "aspire/AppHost.csproj") -Destination (Join-Path $appHostDir "$ProjectName.AppHost.csproj")
-    Copy-IfAbsent -Source (Join-Path $templateRoot "aspire/Program.cs") -Destination (Join-Path $appHostDir "Program.cs")
-    Copy-IfAbsent -Source (Join-Path $templateRoot "aspire/Properties/launchSettings.json") -Destination (Join-Path $appHostDir "Properties/launchSettings.json")
-
-    # The AppHost has no testable logic; keep it out of the coverage metric. ci.yaml is
-    # copied verbatim and never overwritten, so patch the target's copy idempotently.
-    $ciPath = Join-Path $TargetDir ".github/workflows/ci.yaml"
-    $glob = "**/$ProjectName.AppHost/**"
-    $anchor = "**/samples/**,"
-    $ciManual = "add '$glob' to SONAR_EXCLUSIONS manually"
-    if (-not (Test-Path $ciPath)) {
-        $skipped += "$ciPath ($ciManual)"
-    } else {
-        $ci = [System.IO.File]::ReadAllText($ciPath)
-        # Touch only the SONAR_EXCLUSIONS value (coverage); a glob mentioned elsewhere, or the
-        # same sequence inside SONAR_ANALYSIS_EXCLUSIONS, must neither suppress nor receive it.
-        $m = [regex]::Match($ci, '(?m)^(\s*SONAR_EXCLUSIONS:\s*")([^"\r\n]*)(")')
-        if (-not $m.Success) {
-            $skipped += "$ciPath (SONAR_EXCLUSIONS not found in the expected form; $ciManual)"
-        } elseif ($m.Groups[2].Value.Split(",") -contains $glob) {
-            # already excluded
-        } else {
-            $value = $m.Groups[2].Value
-            if ($value.Contains($anchor)) {
-                $value = $value.Replace($anchor, "$glob,$anchor")
-            } elseif ($value) {
-                $value = "$value,$glob"
-            } else {
-                $value = $glob
-            }
-            $ci = $ci.Substring(0, $m.Groups[2].Index) + $value + $ci.Substring($m.Groups[2].Index + $m.Groups[2].Length)
-            [System.IO.File]::WriteAllText($ciPath, $ci, (New-Object System.Text.UTF8Encoding($false)))
-            $copied += "$ciPath (added $glob to SONAR_EXCLUSIONS)"
-        }
-    }
-}
 
 # 3a. Plain JS app: browser front-end, Cloudflare Worker API, or both.
 if ($Stack -eq "js") {
@@ -708,38 +599,6 @@ if ($Stack -ne "dotnet") {
             New-SolutionProject classlib $p src
             New-SolutionProject classlib "$p.Tests" tests @($p)
         }
-        if ($IncludeBlazorUi) {
-            New-SolutionProject blazorwasm "$p.Blazor" src @("$p.Application")
-            New-SolutionProject classlib "$p.Blazor.Tests" tests @("$p.Blazor") @("bunit")
-        }
-        # Wire the Blazor app into the AppHost only when this run created both, so an existing
-        # (possibly hand-edited) AppHost or Program.cs is never rewritten.
-        $appHostProj = Join-Path $TargetDir "src/$p.AppHost/$p.AppHost.csproj"
-        $blazorProj = Join-Path $TargetDir "src/$p.Blazor/$p.Blazor.csproj"
-        $programPath = Join-Path $TargetDir "src/$p.AppHost/Program.cs"
-        # Aspire names the generated Projects.* type after the project with every
-        # non-identifier character replaced by an underscore.
-        $projectType = "$p.Blazor" -replace '[^A-Za-z0-9_]', '_'
-        if ($projectType -match '^[0-9]') { $projectType = "_$projectType" }
-        if ($IncludeAspire -and $IncludeBlazorUi -and ($copied -contains $appHostProj) -and ($copied -contains $blazorProj) -and -not ($copied -contains $programPath)) {
-            # Program.cs pre-existed: leave the AppHost entirely alone rather than half-wire it.
-            $skipped += "$appHostProj (Blazor not wired: existing Program.cs; add a reference to $p.Blazor and builder.AddProject<Projects.$projectType>(`"blazor`") manually)"
-        } elseif ($IncludeAspire -and $IncludeBlazorUi -and ($copied -contains $appHostProj) -and ($copied -contains $blazorProj)) {
-            Invoke-Dotnet @("add", $appHostProj, "reference", $blazorProj)
-            $program = [System.IO.File]::ReadAllText($programPath)
-            $anchor = "// Add project resources here"
-            $anchorLine = [regex]::Match($program, '(?m)^' + [regex]::Escape($anchor) + '[^\r\n]*')
-            if ($anchorLine.Success) {
-                $resource = 'builder.AddProject<Projects.' + $projectType + '>("blazor");'
-                $program = $program.Insert($anchorLine.Index + $anchorLine.Length, [Environment]::NewLine + $resource)
-                [System.IO.File]::WriteAllText($programPath, $program, (New-Object System.Text.UTF8Encoding($false)))
-            } else {
-                $skipped += "$programPath (add builder.AddProject<Projects.$projectType>(`"blazor`") manually)"
-            }
-        }
-        if ($IncludeAspire -and (Test-Path (Join-Path $TargetDir "src/$p.AppHost/$p.AppHost.csproj"))) {
-            $members += "src/$p.AppHost/$p.AppHost.csproj"
-        }
 
         $listed = & dotnet sln $slnx list 2>&1
         if ($LASTEXITCODE -ne 0) { throw "dotnet sln list failed (exit $LASTEXITCODE):`n$($listed -join "`n")" }
@@ -760,9 +619,6 @@ if (Test-Path $claudeMd) {
     if (-not [System.IO.File]::ReadAllText($claudeMd).Contains("## Agent skills")) {
         $skipped += "$claudeMd (run /setup-matt-pocock-skills to add its '## Agent skills' section)"
     }
-    if ($IncludeAspire -and -not ([System.IO.File]::ReadAllText($claudeMd).Contains("@CLAUDE-aspire.md"))) {
-        $skipped += "$claudeMd (add '@CLAUDE-aspire.md' import manually)"
-    }
 } else {
     $lines = @(
         "# $ProjectName conventions",
@@ -773,8 +629,6 @@ if (Test-Path $claudeMd) {
         "@CLAUDE-baseline.md"
     )
     if ($IncludeDdd) { $lines += "@CLAUDE-domain-driven-design.md" }
-    if ($IncludeBlazorUi) { $lines += "@CLAUDE-blazor-ui.md" }
-    if ($IncludeAspire) { $lines += "@CLAUDE-aspire.md" }
     if ($jsIncludeUi) { $lines += "@CLAUDE-vanilla-js-ui.md" }
     $lines += @(
         "",

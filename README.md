@@ -24,10 +24,7 @@ pr-center, cloudfare-identity, and others).
 | --- | --- |
 | `CLAUDE-baseline-dotnet.md` | Shared .NET conventions (stack defaults, code style, testing, commits). `{{PROJECT_NAME}}` is replaced at bootstrap. |
 | `CLAUDE-domain-driven-design.md` | Optional module: domain modeling principles. |
-| `CLAUDE-blazor-ui.md` | Optional module: Blazor WebAssembly UI conventions (asset delivery, icons, navigation, testability, component accessibility and required parameters, editable rows, styling). Pairs with the DDD module. |
-| `CLAUDE-aspire.md` | Optional module: .NET Aspire AppHost conventions (local-dev orchestration only, fixed ports, solution exemption). |
-| `aspire/` | Generic AppHost skeleton (`.csproj`, `Program.cs`, `launchSettings.json`) scaffolded by `-IncludeAspire`; no resource wiring. |
-| `starter/` | Files copied into a new repo: `Directory.Build.props`, `Directory.Packages.props`, `global.json`, `nuget.config`, `coverlet.runsettings`, `.config/dotnet-tools.json`, `.editorconfig`, `.gitattributes`, `.pr_agent.toml`, `.githooks/` (Conventional Commits, CSharpier, workflow/shell lint, and full-suite pre-push hooks), `.github/` (CI below), `.claude/settings.json` and `docs/agents/` (both below). |
+| `starter/` | Files copied into a new repo: `Directory.Build.props`, `Directory.Packages.props`, `global.json`, `nuget.config`, `coverlet.runsettings`, `.config/dotnet-tools.json`, `.editorconfig`, `.gitattributes`, `.pr_agent.toml`, `.githooks/` (Conventional Commits and attribution, CSharpier, workflow/shell lint, and full-suite pre-push hooks), `.github/` (CI below), `.claude/settings.json` and `docs/agents/` (both below). |
 | `starter/.claude/settings.json` | Enables the `mattpocock-skills` plugin (see [Skills and workflow](#skills-and-workflow)). |
 | `starter/docs/agents/` | Configuration those skills read: issue tracker, triage labels, domain docs. |
 | `starter/.github/workflows/` | `ci.yaml` (build, test, SonarCloud quality gate, actionlint/ShellCheck workflow lint; skips docs-only PRs via a path allowlist, with a `verify-path-allowlists-sync` job guarding the two copies of that list). |
@@ -42,7 +39,7 @@ pr-center, cloudfare-identity, and others).
 ```powershell
 git clone https://github.com/farooq-teqniqly/claude-templates
 cd <your-new-repo>
-..\claude-templates\Initialize-Project.ps1 -TargetDir . -ProjectName MyApp [-IncludeDdd] [-IncludeBlazorUi] [-IncludeAspire]
+..\claude-templates\Initialize-Project.ps1 -TargetDir . -ProjectName MyApp [-IncludeDdd]
 dotnet tool restore
 ```
 
@@ -54,30 +51,18 @@ dotnet tool restore
 2. Writes `CLAUDE-baseline.md` (the baseline with `{{PROJECT_NAME}}` replaced) and a
    `CLAUDE.md` that imports it via `@CLAUDE-baseline.md`, with TODO stubs for
    project-specific content.
-3. Applies the optional flags:
+3. Applies the optional flag:
    - `-IncludeDdd`: copies the DDD module and imports it. Inserts `PackageVersion` entries
      for `TngTech.ArchUnitNET` and `TngTech.ArchUnitNET.xUnitV3` (0.13.4) into the target's
      `Directory.Packages.props`, for architecture tests.
-   - `-IncludeBlazorUi`: copies the Blazor UI module and imports it; implies `-IncludeDdd`.
-     Inserts `PackageVersion` entries for `bunit` (2.9.0) and
-     `Microsoft.AspNetCore.Components.Web`, `...WebAssembly` and `...WebAssembly.DevServer`
-     (10.0.10) into the target's `Directory.Packages.props`.
-   - `-IncludeAspire`: copies `CLAUDE-aspire.md`, scaffolds `src/<ProjectName>.AppHost` from
-     `aspire/` (Aspire SDK 13.6.4), and adds `**/<ProjectName>.AppHost/**` to the target
-     `ci.yaml`'s `SONAR_EXCLUSIONS`. Run the stack with
-     `dotnet run --project src/<ProjectName>.AppHost`.
 
    Notes:
    - Each `PackageVersion` entry is skipped if already pinned, and is applied even when
      `Directory.Packages.props` already existed.
-   - The Aspire SDK supplies `Aspire.Hosting.AppHost` implicitly; do not pin it centrally
-     (NU1009). Add `Aspire.Hosting.*` integrations and resources yourself.
 4. Creates `<ProjectName>.slnx` and the projects with the dotnet CLI:
    - `src/<ProjectName>` and `tests/<ProjectName>.Tests` by default.
    - The layers, per-layer test projects and `<ProjectName>.ArchitectureTests` with
      `-IncludeDdd`.
-   - `.Blazor` and `.Blazor.Tests` with `-IncludeBlazorUi`.
-   - The AppHost, added to the solution, with `-IncludeAspire`.
 
    Behavior:
    - Existing projects are never modified, but any scaffold project missing from the
@@ -97,7 +82,7 @@ dotnet tool restore
 ```
 
 `-Stack js` replaces the .NET scaffolding (no solution, projects, or `Directory.*` files)
-and rejects `-IncludeDdd`, `-IncludeBlazorUi` and `-IncludeAspire`. `-AppType` is rejected
+and rejects `-IncludeDdd`. `-AppType` is rejected
 without `-Stack js`.
 
 - **No framework, no bundler.** Front-end code is plain ES modules in `src/web/` that the
@@ -176,6 +161,10 @@ Create the triage labels the skills use (`wontfix` exists in every new GitHub re
 
 ## Local development
 
+The starter git hooks are covered by `tests/Git-Hooks.Tests.ps1`, which makes real commits in
+temp repositories and takes about a minute; it needs `git` and `sh` on `PATH`. One test runs the
+real CSharpier, so it also needs the .NET SDK and access to NuGet to restore the pinned tool.
+
 `Initialize-Project.ps1` is covered by Pester 5 tests in `tests/Initialize-Project.Tests.ps1`.
 They scaffold into temp directories and call the real dotnet CLI, so you need the .NET SDK
 version pinned in `starter/global.json` (10.0.300 or a later feature band) on `PATH`. The
@@ -191,7 +180,7 @@ Install-Module Pester -RequiredVersion 5.7.1 -Force -Scope CurrentUser -SkipPubl
 Invoke-Pester -Path tests -Output Detailed
 
 # Run a single test by name (wildcards allowed)
-Invoke-Pester -Path tests -FullNameFilter '*Aspire*' -Output Detailed
+Invoke-Pester -Path tests -FullNameFilter '*IncludeDdd*' -Output Detailed
 ```
 
 PowerShell 7 (`pwsh`) is required to run the tests: the test helper launches the script

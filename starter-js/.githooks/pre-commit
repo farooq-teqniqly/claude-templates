@@ -2,7 +2,8 @@
 #
 # Pre-commit hook:
 #   1. format staged JS, JSON, CSS, HTML and YAML files with Prettier. Formatted files
-#      are re-staged so the commit contains the formatted result.
+#      are re-staged so the commit contains the formatted result. A partially staged file
+#      fails the commit, because re-staging it would sweep in the unstaged edits.
 #   2. lint staged workflow and shell files with actionlint and ShellCheck. Both are
 #      required tooling: staging a file they cover without them installed fails the commit.
 #   3. lint the staged JavaScript files with ESLint, after formatting.
@@ -32,11 +33,24 @@ require_tool() {
 	return 1
 }
 
-lint_staged() {
-	staged_yaml=$(git diff --cached --name-only --diff-filter=ACMR -- '.github/workflows/*.yaml' '.github/workflows/*.yml')
-	staged_sh=$(git diff --cached --name-only --diff-filter=ACMR -- '.github/scripts/*.sh' '.githooks/*')
+# Staged paths travel NUL-delimited through files in $tmp: without -z git quotes any name with
+# a non-ASCII or control character, and a shell variable cannot hold NUL bytes.
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
 
-	if [ -n "$staged_yaml" ]; then
+# Writes the staged paths matching the given pathspecs to the file $1. ACMR includes Renamed
+# files, so a rename (with or without edits) is still checked.
+staged_to() {
+	out=$1
+	shift
+	git diff --cached --name-only -z --diff-filter=ACMR -- "$@" >"$out"
+}
+
+lint_staged() {
+	staged_to "$tmp/workflows" '.github/workflows/*.yaml' '.github/workflows/*.yml'
+	staged_to "$tmp/scripts" '.github/scripts/*.sh' '.githooks/*'
+
+	if [ -s "$tmp/workflows" ]; then
 		require_tool actionlint "GitHub Actions workflows" || return 1
 		# actionlint lints `run:` blocks only when shellcheck is present, and says nothing
 		# when it is not -- so demand it here too rather than accept a half-check.
@@ -44,83 +58,56 @@ lint_staged() {
 		# Only the staged files. Linting the whole directory meant an unrelated,
 		# half-finished workflow in the working tree could block a commit that does not
 		# touch it. actionlint checks each workflow independently, so nothing is lost.
-		printf '%s\n' "$staged_yaml" | while IFS= read -r file; do
-			[ -f "$file" ] || continue
-			actionlint "$file" || exit 1
-		done || return 1
+		xargs -0 actionlint <"$tmp/workflows" || return 1
 	fi
 
-	if [ -n "$staged_sh" ]; then
+	if [ -s "$tmp/scripts" ]; then
 		require_tool shellcheck "shell scripts" || return 1
-		# printf, not echo, for the same reason as the Prettier loop below.
-		printf '%s\n' "$staged_sh" | while IFS= read -r file; do
-			[ -f "$file" ] || continue
-			shellcheck "$file" || exit 1
-		done || return 1
+		xargs -0 shellcheck <"$tmp/scripts" || return 1
 	fi
 
 	return 0
 }
 
-# The hooks read and re-stage whole worktree files, so a partially staged file would have
+# The hook reads and re-stages whole working tree files, so a partially staged file would have
 # its unstaged edits swept into the commit (and linted instead of the staged content).
 # Refuse up front and let the contributor stage the file fully or stash the extra edits.
+# Pass only the file types this hook formats or lints: a partially staged Markdown file, say,
+# is never rewritten here, so it must not block the commit.
 reject_partially_staged() {
-	# Only the file types this hook formats or lints: a partially staged Markdown file, say,
-	# is never rewritten here, so it must not block the commit.
-	staged_files=$(git diff --cached --name-only --diff-filter=ACMR -- "$@")
-	unstaged_files=$(git diff --name-only -- "$@")
-	partial=$(printf '%s
-%s
-' "$staged_files" "$unstaged_files" | sed '/^$/d' | sort | uniq -d)
+	staged_to "$tmp/checked" "$@"
+	# With no paths, git diff would compare the whole working tree.
+	[ -s "$tmp/checked" ] || return 0
+	# --literal-pathspecs: a name such as a[b].txt is a path here, not a pattern.
+	partial=$(xargs -0 git --literal-pathspecs -c core.quotePath=false diff --name-only -- <"$tmp/checked")
 	[ -z "$partial" ] && return 0
-	printf 'pre-commit: these files have unstaged changes on top of staged ones:
-%s
-' "$partial" >&2
-	printf 'Stage them fully (git add) or stash the unstaged edits, then commit again.
-' >&2
+	printf 'pre-commit: these files have unstaged changes on top of staged ones:\n%s\n' "$partial" >&2
+	printf 'Stage them fully (git add) or stash the unstaged edits, then commit again.\n' >&2
 	return 1
 }
 
-# With nothing staged there is nothing to check, and an empty pathspec would diff everything.
-[ -z "$(git diff --cached --name-only)" ] && exit 0
 reject_partially_staged '*.js' '*.mjs' '*.cjs' '*.json' '*.jsonc' '*.css' '*.html' '*.yml' '*.yaml' \
 	'.github/scripts/*.sh' '.githooks/*'
 
 lint_staged
 
-# ACMR: include Renamed files so a rename (with or without edits) still gets formatted.
-staged=$(git diff --cached --name-only --diff-filter=ACMR \
-	-- '*.js' '*.mjs' '*.cjs' '*.json' '*.jsonc' '*.css' '*.html' '*.yml' '*.yaml')
-[ -z "$staged" ] && exit 0
+staged_to "$tmp/format" '*.js' '*.mjs' '*.cjs' '*.json' '*.jsonc' '*.css' '*.html' '*.yml' '*.yaml'
+[ -s "$tmp/format" ] || exit 0
 
 # Prettier is a devDependency, so it only exists after `npm ci`. Without it the hook cannot
 # enforce formatting, and passing silently would only defer the failure to CI, so fail.
 if [ ! -x node_modules/.bin/prettier ]; then
-	printf 'pre-commit: Prettier is not installed, so staged files cannot be formatted.
-' >&2
-	printf 'Run "npm ci" and commit again.
-' >&2
+	printf 'pre-commit: Prettier is not installed, so staged files cannot be formatted.\n' >&2
+	printf 'Run "npm ci" and commit again.\n' >&2
 	exit 1
 fi
 
-# printf, not echo: echo may mangle backslash escapes or treat a leading '-' as an option.
-printf '%s\n' "$staged" | while IFS= read -r file; do
-	[ -f "$file" ] || continue
-	node_modules/.bin/prettier --write --log-level warn "$file"
-	git add -- "$file"
-done
+# One run for all files: tool startup dominates the cost. `--` guards a name starting with "-".
+xargs -0 node_modules/.bin/prettier --write --log-level warn -- <"$tmp/format"
+xargs -0 git --literal-pathspecs add -- <"$tmp/format"
 
 # Lint staged JavaScript after formatting so ESLint sees the formatted content. Scoped to the
 # staged files: whole-repo lint runs in pre-push and CI.
-staged_js=$(git diff --cached --name-only --diff-filter=ACMR -- '*.js' '*.mjs' '*.cjs')
-[ -z "$staged_js" ] && exit 0
-# Build the argument list line by line so paths with spaces stay intact.
-set --
-while IFS= read -r file; do
-	[ -f "$file" ] && set -- "$@" "$file"
-done <<LIST
-$staged_js
-LIST
-[ "$#" -eq 0 ] && exit 0
-node_modules/.bin/eslint --no-warn-ignored "$@"
+staged_to "$tmp/js" '*.js' '*.mjs' '*.cjs'
+[ -s "$tmp/js" ] || exit 0
+xargs -0 node_modules/.bin/eslint --no-warn-ignored -- <"$tmp/js"
