@@ -1,0 +1,33 @@
+name: Docs lint
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  docs-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    env:
+      MARKDOWNLINT_CLI2_VERSION: "0.25.0"
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Install markdownlint-cli2
+        run: npm install --global --ignore-scripts "markdownlint-cli2@${MARKDOWNLINT_CLI2_VERSION}"
+
+      # Uses the starter's rules, so the template meets what it ships.
+      - name: Lint Markdown
+        run: markdownlint-cli2 --config starter/.markdownlint-cli2.yaml "starter*/**/*.md"

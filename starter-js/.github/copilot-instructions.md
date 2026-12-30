@@ -20,8 +20,8 @@ Respect these deliberate baseline conventions and do not flag them as defects:
   intentionally not validated inside the receiving module. Only exported entry
   points validate their arguments -- flag a missing guard there, never on an
   injected dependency.
-- Private state uses #private fields, not an _underscore convention. Do not
-  suggest renaming #fields to _fields.
+- Private state uses `#private` fields, not an `_underscore` convention. Do not
+  suggest renaming `#fields` to `_fields`.
 - Named exports are preferred over default exports. Do not suggest switching to
   default exports.
 - Tests use Vitest with explicit // Arrange, // Act, // Assert comments and

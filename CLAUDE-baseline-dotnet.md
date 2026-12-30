@@ -16,6 +16,8 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
 - Do not "correct" .NET API names or existing identifiers that use other spellings
   (e.g. `CancellationToken` stays as-is) -- match identifiers exactly.
 - No emojis in docs.
+- Markdown must pass `markdownlint-cli2` (rules in `.markdownlint-cli2.yaml`), which CI runs. Check
+  it locally with `npx markdownlint-cli2@0.25.0`.
 - Prefer hyphens or `--` over em dashes in new prose. Do not sweep existing docs to
   retrofit this preference.
 - Never use em dashes or smart quotes inside PowerShell 5.1 string literals -- 5.1 reads
@@ -145,7 +147,7 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
 - **A new, explicitly-assigned `[LoggerMessage]` `EventId` must not collide with an
   existing explicit one in the same assembly** -- a collision makes log filtering by
   EventId ambiguous. No analyzer catches this (`Nullable`/CA rules don't cover it);
-  before assigning one, grep the assembly's `*.Logging.cs` files for `EventId = ` and
+  before assigning one, grep the assembly's `*.Logging.cs` files for `EventId =` and
   pick an unused value. This check only sees values written in source -- an assembly
   where `[LoggerMessage]` methods omit `EventId` entirely relies on the
   compiler-generated per-type default instead, which this grep cannot detect; such an

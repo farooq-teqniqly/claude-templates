@@ -142,10 +142,41 @@ Describe "Initialize-Project.ps1 skills setup for <Name>" -ForEach @(
         $links | ForEach-Object { Join-Path $script:dir $_ | Should -Exist }
     }
 
+    It "scaffolds Markdown that passes its own docs-lint workflow" {
+        $workflow = Get-Content (Join-Path $script:dir ".github/workflows/docs-lint.yaml") -Raw
+        $version = [regex]::Match($workflow, 'MARKDOWNLINT_CLI2_VERSION: "([\d.]+)"').Groups[1].Value
+        Push-Location $script:dir
+        try {
+            $out = & npx --yes "markdownlint-cli2@$version" 2>&1 | Out-String
+        } finally {
+            Pop-Location
+        }
+
+        $LASTEXITCODE | Should -Be 0 -Because $out
+        $out | Should -Match "Linting: 6 files" -Because "CLAUDE.md, the baseline, the Copilot instructions and docs/agents are covered"
+        $workflow | Should -Match "(?m)^        run: markdownlint-cli2$" -Because "CI must run the same command"
+    }
+
     It "ships nothing from OpenSpec" {
         Get-ChildItem $script:dir -Recurse -File -Force |
             Where-Object { $_.FullName -notmatch '[\\/](node_modules|bin|obj|\.git)[\\/]' } |
             Select-String -Pattern "openspec|opsx" -List | Should -BeNullOrEmpty
+    }
+}
+
+Describe "markdownlint-cli2 version" {
+    It "is the same in the workflows and the documented commands" {
+        $root = Split-Path $script:ScriptPath -Parent
+        $files = "README.md", "CLAUDE-baseline-dotnet.md", "CLAUDE-baseline-js.md",
+            ".github/workflows/docs-lint.yaml", "starter/.github/workflows/docs-lint.yaml"
+
+        $versions = $files | ForEach-Object {
+            $found = [regex]::Match((Get-Content (Join-Path $root $_) -Raw), '(?:markdownlint-cli2@|MARKDOWNLINT_CLI2_VERSION: ")(\d+\.\d+\.\d+)')
+            $found.Success | Should -BeTrue -Because "$_ names a version"
+            $found.Groups[1].Value
+        }
+
+        @($versions | Select-Object -Unique).Count | Should -Be 1
     }
 }
 

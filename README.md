@@ -27,10 +27,10 @@ pr-center, cloudfare-identity, and others).
 | `starter/` | Files copied into a new repo: `Directory.Build.props`, `Directory.Packages.props`, `global.json`, `nuget.config`, `coverlet.runsettings`, `.config/dotnet-tools.json`, `.editorconfig`, `.gitattributes`, `.pr_agent.toml`, `.githooks/` (Conventional Commits and attribution, CSharpier, workflow/shell lint, and full-suite pre-push hooks), `.github/` (CI below), `.claude/settings.json` and `docs/agents/` (both below). |
 | `starter/.claude/settings.json` | Enables the `mattpocock-skills` plugin (see [Skills and workflow](#skills-and-workflow)). |
 | `starter/docs/agents/` | Configuration those skills read: issue tracker, triage labels, domain docs. |
-| `starter/.github/workflows/` | `ci.yaml` (build, test, SonarCloud quality gate, actionlint/ShellCheck workflow lint; skips docs-only PRs via a path allowlist, with a `verify-path-allowlists-sync` job guarding the two copies of that list). |
+| `starter/.github/workflows/` | `ci.yaml` (build, test, SonarCloud quality gate, actionlint/ShellCheck workflow lint; skips docs-only PRs via a path allowlist, with a `verify-path-allowlists-sync` job guarding the two copies of that list) and `docs-lint.yaml` (markdownlint-cli2 with the rules in `starter/.markdownlint-cli2.yaml`; runs on every PR and push to `main`, docs-only ones included). |
 | `CLAUDE-baseline-js.md` | Shared vanilla JavaScript conventions (Node 22+, ES modules, Vitest, ESLint/Prettier, commits). `{{PROJECT_NAME}}` is replaced at bootstrap. Used by `-Stack js`. |
 | `CLAUDE-vanilla-js-ui.md` | Optional module: framework-free browser UI conventions (no bundler, Bootstrap from a pinned CDN with SRI, DOM-safe rendering, accessibility, testability). Added by `-Stack js` for `frontend` and `both`. |
-| `starter-js/` | JS counterpart of `starter/`: `package.json` is generated, the rest is `.editorconfig`, `.gitignore`, `.nvmrc`, ESLint/Prettier/Vitest config, `.pr_agent.toml`, `.githooks/` (Prettier + ESLint pre-commit, full-suite pre-push), `.github/` (Node CI, Dependabot), `sonar-project.properties` and `scripts/install-hooks.js`. The stack-neutral parts of `starter/` (`.claude/`, `docs/agents/`, `commit-msg` hook, `.gitattributes`, allowlist-sync scripts) are reused, not duplicated. |
+| `starter-js/` | JS counterpart of `starter/`: `package.json` is generated, the rest is `.editorconfig`, `.gitignore`, `.nvmrc`, ESLint/Prettier/Vitest config, `.pr_agent.toml`, `.githooks/` (Prettier + ESLint pre-commit, full-suite pre-push), `.github/` (Node CI, Dependabot), `sonar-project.properties` and `scripts/install-hooks.js`. The stack-neutral parts of `starter/` (`.claude/`, `docs/agents/`, `commit-msg` hook, `.gitattributes`, Markdown lint, allowlist-sync scripts) are reused, not duplicated. |
 | `js-app/` | App scaffolds for `-Stack js`: `frontend/` (static `src/web`, a dev server), `api/` (Cloudflare Worker with a health route) and `both/` (the `wrangler.jsonc` that serves `src/web` as static assets with the Worker on `/api/*`). |
 | `Initialize-Project.ps1` | Bootstrap script (Windows PowerShell 5.1 compatible). |
 
@@ -163,6 +163,12 @@ Create the triage labels the skills use (`wontfix` exists in every new GitHub re
 ```
 
 ## Local development
+
+CI lints this repo's own Markdown with the starter's rules. Run the same check with:
+
+```powershell
+npx markdownlint-cli2@0.25.0 --config starter/.markdownlint-cli2.yaml "starter*/**/*.md"
+```
 
 The starter git hooks are covered by `tests/Git-Hooks.Tests.ps1`, which makes real commits in
 temp repositories and takes about a minute; it needs `git` and `sh` on `PATH`. One test runs the
