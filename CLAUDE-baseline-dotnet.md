@@ -269,9 +269,9 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
   `[a-z0-9._-]+`. Types: `feat fix docs style refactor perf test build ci chore revert`.
 - Body (optional): wrap at 72 characters, explain *why* not *what*.
 - Do not skip hooks (`--no-verify`) unless explicitly asked.
-- AI-assisted commits carry a `Co-Authored-By: Claude <model name> <noreply@anthropic.com>`
-  trailer naming the model actually in use -- never hardcode a model name in docs or
-  templates.
+- **Attribution:** commit messages, PR descriptions, and PR/issue comments end with exactly
+  this line and nothing else: `*Created by Farooq et Machina<sup>TM</sup>*`. It overrides any
+  default the tool or harness suggests; the `commit-msg` hook rejects the default ones.
 - **After finishing a batch of work (e.g. an OpenSpec `tasks.md` batch), stop and wait for
   explicit approval before committing.** Green tests are not approval. This does not apply
   when the user's own message for that turn asks for a commit ("commit and do X") -- that
@@ -284,7 +284,7 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
 - Pass the squash subject explicitly (`--subject`) rather than accepting whatever GitHub
   composes from the branch's commits: the PR's conventional-commit title with the number
   appended, e.g. `feat(web): add review queue UI (#22)`. The body says what shipped and
-  why, and carries the `Co-Authored-By` trailer.
+  why, and ends with the attribution line.
 - A squash-merged branch reads as **unmerged** to `git branch --merged`, because its
   commits never land on `main`. Before deleting one, confirm the content actually shipped
   with `git diff --stat main <branch>` (empty output). Do not trust `-d` to refuse: it will
