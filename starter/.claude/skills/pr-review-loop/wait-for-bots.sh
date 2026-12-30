@@ -20,9 +20,10 @@ gitguardian="$(uses gitguardian)"
 
 # Prints one line per thing still missing for the head commit, and nothing when all is in.
 missing() {
-  local sha current comments runs statuses
+  local sha current comments workflows runs statuses
   sha="$(gh api "repos/{owner}/{repo}/pulls/$pr" --jq .head.sha)" || return 1
   comments="$(gh api --paginate "repos/{owner}/{repo}/issues/$pr/comments")" || return 1
+  workflows="$(gh api --paginate "repos/{owner}/{repo}/actions/runs?head_sha=$sha")" || return 1
   runs="$(gh api --paginate "repos/{owner}/{repo}/commits/$sha/check-runs")" || return 1
   statuses="$(gh api --paginate "repos/{owner}/{repo}/commits/$sha/statuses")" || return 1
 
@@ -37,11 +38,18 @@ missing() {
       (if any($bodies[]; contains("Code Review by Qodo")) then empty else "Qodo code review" end)
   ' <<<"$comments" || return 1
 
+  # A job that waits on another has no check run until its turn, so the check runs alone can all
+  # be complete between two jobs. The workflow run stays open until its last job is done.
+  jq -rs '
+    [.[].workflow_runs[]] as $workflows
+    | (select($workflows == []) | "no workflow run has started"),
+      ($workflows[] | select(.status != "completed") | "workflow \(.name): \(.status)")
+  ' <<<"$workflows" || return 1
+
   # SonarCloud posts no check at all when sonarqube-analysis is skipped.
   jq -rs --argjson sonarcloud "$sonarcloud" --argjson gitguardian "$gitguardian" '
     [.[].check_runs[]] as $runs
     | ($runs[] | select(.status != "completed") | "check \(.name): \(.status)"),
-      (select($runs == []) | "no CI check has started"),
       ((if $gitguardian then "GitGuardian Security Checks" else empty end),
         (if $sonarcloud then "sonarqube-analysis" else empty end)
         | . as $name

@@ -48,7 +48,13 @@ while [ `$# -gt 0 ]; do
   --jq) filter=`$2; shift ;;
   user) file=user ;;
   */pulls/*/comments) file=inline ;;
-  */pulls/*) file=pull ;;
+  */pulls/*)
+    file=pull
+    # A second read of the head sees the push, when a test sets one up.
+    if [ -e '$api/pull-read' ] && [ -e '$api/pushed.json' ]; then file=pushed; fi
+    touch '$api/pull-read'
+    ;;
+  */actions/runs*) file=workflows ;;
   */issues/*/comments) file=comments ;;
   */check-runs) file=runs ;;
   */statuses) file=statuses ;;
@@ -66,6 +72,7 @@ if [ -n "`$filter" ]; then jq -r "`$filter" '$api'/`$file.json; else cat '$api'/
         Set-Response pull @{ head = @{ sha = $script:Sha } }
         Set-Response commit @{ commit = @{ committer = @{ date = "2026-01-01T00:00:00Z" } } }
         Set-Response statuses @()
+        Set-Response workflows @{ workflow_runs = @(@{ name = "CI"; status = "completed" }) }
         Set-Response comments @(@{ user = $qodo; updated_at = "2026-01-02T00:00:00Z"; body = "Code Review by Qodo $script:assessed" })
         Set-Response runs @{ check_runs = @(
             (New-Run "build"), (New-Run "sonarqube-analysis"),
@@ -91,8 +98,10 @@ if [ -n "`$filter" ]; then jq -r "`$filter" '$api'/`$file.json; else cat '$api'/
             Set-Response comments @(@{ user = @{ login = "qodo-code-review[bot]"; type = "Bot" }; body = "Code Review by Qodo" }) } }
         @{ Case = "SonarCloud has not posted its result"; Missing = "SonarCloud Code Analysis: not started"; Setup = {
             Set-Response runs @{ check_runs = @((New-Run "sonarqube-analysis"), (New-Run "GitGuardian Security Checks")) } } }
-        @{ Case = "no check has started"; Missing = "no CI check has started"; Setup = {
-            Set-Response runs @{ check_runs = @() } } }
+        @{ Case = "no workflow has started"; Missing = "no workflow run has started"; Setup = {
+            Set-Response workflows @{ workflow_runs = @() } } }
+        @{ Case = "a workflow has jobs still to create"; Missing = "workflow CI: in_progress"; Setup = {
+            Set-Response workflows @{ workflow_runs = @(@{ name = "CI"; status = "in_progress" }) } } }
     ) {
         & $Setup
 
@@ -121,5 +130,27 @@ if [ -n "`$filter" ]; then jq -r "`$filter" '$api'/`$file.json; else cat '$api'/
         $r.Output | Should -Match "Open finding: a < b"
         $r.Output | Should -Not -Match "Answered finding"
         $r.Output | Should -Match "build\s+completed\s+success"
+    }
+
+    It "lists a reviewer's follow-up to an answered thread, with the id to reply to" {
+        $qodo = @{ login = "qodo-code-review[bot]"; type = "Bot" }
+        Set-Response inline @(
+            @{ id = 2; user = $qodo; path = "b.js"; line = 4; in_reply_to_id = $null; body = "Answered finding" }
+            @{ id = 3; user = @{ login = "me"; type = "User" }; path = "b.js"; line = 4; in_reply_to_id = 2; body = "Fixed" }
+            @{ id = 4; user = $qodo; path = "b.js"; line = 4; in_reply_to_id = 2; body = "Still broken" })
+
+        $r = Invoke-Script "bot-findings.sh" "7"
+
+        $r.Output | Should -Match "b\.js:4 \(comment 2\)\s+Still broken"
+        $r.Output | Should -Not -Match "Answered finding"
+    }
+
+    It "fails when a push lands while it reads" {
+        Set-Response pushed @{ head = @{ sha = "b" * 40 } }
+
+        $r = Invoke-Script "bot-findings.sh" "7"
+
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match "STALE: the head moved"
     }
 }

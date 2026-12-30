@@ -20,7 +20,7 @@ Read GitHub through the REST API; `gh pr view` and `gh issue view` can fail with
    "no findings". `sonarqube-analysis` is skipped on docs-only and fork pull requests by design, and
    SonarCloud then posts no check.
 2. **Read.** Run `bash .claude/skills/pr-review-loop/bot-findings.sh <n>`. It prints, as plain text, every
-   inline comment from someone else that you have not replied to, the Qodo, SonarCloud, and
+   inline comment from someone else since your last reply in its thread, the Qodo, SonarCloud, and
    GitGuardian summary comments, and the check status of the head commit. Qodo's comments are HTML; the script strips the markup,
    so do not read raw `gh api` output.
 3. **Decide each finding.** Verify it against the code first; bots are sometimes wrong.
@@ -39,12 +39,12 @@ Read GitHub through the REST API; `gh pr view` and `gh issue view` can fail with
 
 All of these, on the latest head commit:
 
-- `bot-findings.sh` lists no open inline findings, and shows the Qodo summary and the check
+- `bot-findings.sh` lists no open inline findings, apart from replies that only acknowledge yours
+  (do not answer those), and shows the Qodo summary and the check
   runs described in step 1 (so the bots have actually reported).
 - Every CI check is `success` (or `skipped` for path-filtered jobs); none pending.
-- `GitGuardian Security Checks` passes, and `sonarqube-analysis` and `SonarCloud Code Analysis`
-  pass, or are `skipped` or absent for a docs-only or fork pull request. Ignore bots that are not in
-  `reviewers.txt`.
+- The checks of the bots in `reviewers.txt` pass. `sonarqube-analysis` and `SonarCloud Code Analysis`
+  may instead be `skipped` or absent on a docs-only or fork pull request.
 
 Cap the loop at five rounds unless the user gave a minimum or maximum. If findings keep arriving after that, stop and report what is
 open and why, instead of continuing unattended.

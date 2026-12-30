@@ -14,14 +14,14 @@ strip_html() {
     cat -s
 }
 
-echo "## Open inline findings (comments from others that $me has not replied to)"
+echo "## Open inline findings (comments from others since $me last replied in the thread)"
 gh api --paginate "repos/{owner}/{repo}/pulls/$pr/comments" |
   jq -s --arg me "$me" '
-    add // [] as $all
-    | [$all[] | select(.in_reply_to_id != null and .user.login == $me) | .in_reply_to_id] as $answered
-    | [$all[] | select(.in_reply_to_id == null and .user.login != $me
-        and ((.id as $id | $answered | index($id)) == null))]' |
-  jq -r '.[] | "\n--- \(.user.login) \(.path):\(.line // .original_line // 0) (comment \(.id))\n\(.body)"' |
+    add // []
+    | group_by(.in_reply_to_id // .id)
+    | map(([.[] | select(.user.login == $me) | .id] | max // 0) as $answered
+        | .[] | select(.user.login != $me and .id > $answered))' |
+  jq -r '.[] | "\n--- \(.user.login) \(.path):\(.line // .original_line // 0) (comment \(.in_reply_to_id // .id))\n\(.body)"' |
   strip_html
 
 echo
@@ -38,3 +38,9 @@ echo "## Checks on the head commit ($sha, committed $head_date)"
 gh api --paginate "repos/{owner}/{repo}/commits/$sha/check-runs" --jq '.check_runs[] | [.name, .status, (.conclusion // "-")] | @tsv'
 gh api --paginate "repos/{owner}/{repo}/commits/$sha/statuses" |
   jq -rs 'add // [] | group_by(.context) | map(max_by(.updated_at)) | .[] | [.context, .state, "-"] | @tsv'
+
+current="$(gh api "repos/{owner}/{repo}/pulls/$pr" --jq .head.sha)"
+if [ "$current" != "$sha" ]; then
+  echo "STALE: the head moved to $current while reading. Wait and read again." >&2
+  exit 1
+fi
