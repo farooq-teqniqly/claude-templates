@@ -9,6 +9,8 @@
         deletion, no bypass;
       - branch protection: required status checks, branch up to date before merging.
         Administrators can override a failing check.
+    Each layer is handled on its own: a missing one is created, an existing one is left as
+    is unless -Force is passed.
 
     The required checks are the changes, build and sonarqube-analysis jobs found in the
     repo's .github/workflows/ci.yaml, so a deleted job is never waited for, plus GitGuardian.
@@ -21,7 +23,8 @@
     the repo, or pull requests will wait for that check forever.
 
 .PARAMETER Force
-    Replace existing branch protection. Without it, existing protection is left as is.
+    Replace existing branch protection and an existing ruleset named "main". Protection
+    settings this script does not set, including other required checks, are removed.
 
 .EXAMPLE
     .\Protect-MainBranch.ps1 -TargetDir C:\src\my\my-api -WhatIf
@@ -46,7 +49,7 @@ function Invoke-Gh {
     param([string[]] $Arguments)
     $previous = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
-    Push-Location $TargetDir
+    Push-Location -LiteralPath $TargetDir
     try {
         $output = & gh @Arguments 2>&1
         $code = $LASTEXITCODE
@@ -77,16 +80,20 @@ function Send-Json {
     }
 }
 
+# .NET file APIs resolve a relative path against the process directory, not this location.
+$TargetDir = (Resolve-Path -LiteralPath $TargetDir).ProviderPath
 $ciPath = Join-Path $TargetDir ".github/workflows/ci.yaml"
-if (-not (Test-Path $ciPath)) {
+if (-not (Test-Path -LiteralPath $ciPath)) {
     throw "No .github/workflows/ci.yaml in '$TargetDir'. Bootstrap the repo first."
 }
 $ci = [System.IO.File]::ReadAllText($ciPath)
 
 $checks = @()
 foreach ($job in "changes", "build", "sonarqube-analysis") {
-    if ($ci -match "(?m)^  $([regex]::Escape($job)):\s*$") {
+    if ($ci -match "(?m)^  $([regex]::Escape($job)):[ \t]*(#.*)?\r?$") {
         $checks += @{ context = $job; app_id = $actionsAppId }
+    } else {
+        Write-Warning "No '$job' job found in $ciPath, so it will not be required."
     }
 }
 if (-not $SkipGitGuardian) {
@@ -101,16 +108,46 @@ $protection = "$api/branches/$branch/protection"
 
 # Branch protection is replaced as a whole, so look before writing.
 $current = Invoke-Gh @("api", $protection)
-if ($current.Code -eq 0) {
-    if (-not $Force) {
-        Write-Warning "'$branch' of $($repo.nameWithOwner) is already protected; nothing changed. Use -Force to replace it."
-        return
-    }
-} elseif ($current.Text -notmatch "Branch not protected") {
+if ($current.Code -ne 0 -and $current.Text -notmatch "Branch not protected") {
     throw "Could not read the protection of '$branch':`n$($current.Text)"
 }
+$isProtected = $current.Code -eq 0
 
-$summary = "require a pull request and the checks: $(($checks | ForEach-Object { $_.context }) -join ', ')"
+# Ruleset names are unique, so an existing one is updated, never created again.
+$existing = @(ConvertFrom-Json (Invoke-GhOrThrow @("api", "$api/rulesets?includes_parents=false")) |
+    ForEach-Object { $_ } | Where-Object { $_.name -eq "main" })
+$hasRuleset = $existing.Count -gt 0
+
+$writeRuleset = $Force -or -not $hasRuleset
+$writeProtection = $Force -or -not $isProtected
+if (-not $writeRuleset) {
+    Write-Warning "Ruleset 'main' already exists on $($repo.nameWithOwner); left as is, so check that it requires a pull request. Use -Force to replace it."
+}
+if (-not $writeProtection) {
+    Write-Warning "'$branch' of $($repo.nameWithOwner) already has branch protection; left as is, so its required checks are unchanged. Use -Force to replace it."
+}
+if (-not ($writeRuleset -or $writeProtection)) { return }
+
+$actions = @()
+if ($writeRuleset) {
+    $verb = if ($hasRuleset) { "replace" } else { "create" }
+    $actions += "$verb ruleset 'main' (pull request required)"
+}
+if ($writeProtection) {
+    $names = @($checks | ForEach-Object { $_.context })
+    $actions += "require the checks: $($names -join ', ')"
+    if ($isProtected) {
+        $settings = ConvertFrom-Json $current.Text
+        $dropped = @()
+        if ($settings.PSObject.Properties["required_status_checks"]) {
+            $dropped = @($settings.required_status_checks.contexts | Where-Object { $names -notcontains $_ })
+        }
+        $lost = "protection settings this script does not set"
+        if ($dropped.Count -gt 0) { $lost += ", and the required checks: $($dropped -join ', ')" }
+        Write-Warning "-Force replaces the protection of '$branch', removing $lost."
+    }
+}
+$summary = $actions -join "; "
 if (-not $PSCmdlet.ShouldProcess("$($repo.nameWithOwner) '$branch'", $summary)) { return }
 
 $ruleset = @{
@@ -135,22 +172,23 @@ $ruleset = @{
     )
 }
 
-# A second run must update the ruleset: names are unique, so creating it again fails.
-$existing = @(ConvertFrom-Json (Invoke-GhOrThrow @("api", "$api/rulesets?includes_parents=false")) |
-    ForEach-Object { $_ } | Where-Object { $_.name -eq "main" })
-if ($existing.Count -gt 0) {
-    Send-Json "PUT" "$api/rulesets/$($existing[0].id)" $ruleset
-} else {
-    Send-Json "POST" "$api/rulesets" $ruleset
+if ($writeRuleset) {
+    if ($hasRuleset) {
+        Send-Json "PUT" "$api/rulesets/$($existing[0].id)" $ruleset
+    } else {
+        Send-Json "POST" "$api/rulesets" $ruleset
+    }
 }
 
-Send-Json "PUT" $protection @{
-    required_status_checks = @{ strict = $true; checks = @($checks) }
-    enforce_admins = $false
-    required_pull_request_reviews = $null
-    restrictions = $null
-    allow_force_pushes = $false
-    allow_deletions = $false
+if ($writeProtection) {
+    Send-Json "PUT" $protection @{
+        required_status_checks = @{ strict = $true; checks = @($checks) }
+        enforce_admins = $false
+        required_pull_request_reviews = $null
+        restrictions = $null
+        allow_force_pushes = $false
+        allow_deletions = $false
+    }
 }
 
-Write-Host "Protected '$branch' of $($repo.nameWithOwner): $summary."
+Write-Host "Updated '$branch' of $($repo.nameWithOwner): $summary."
