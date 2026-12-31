@@ -451,8 +451,8 @@ function Install-Dependencies {
 }
 
 # A .gitignore that already exists is kept, but it may not cover the files that hold secrets
-# (the GitHub Node template has no .dev.vars entry), so the missing ones are appended. A group's
-# negation is repeated after any pattern appended for it, or that pattern would override it.
+# (the GitHub Node template has no .dev.vars entry), so the missing ones are added. They go at
+# the top: git lets a later rule win, so the project's own rules and negations still apply.
 function Add-GitignoreEntries {
     $path = Join-Path $TargetDir ".gitignore"
     $text = [System.IO.File]::ReadAllText($path)
@@ -466,15 +466,16 @@ function Add-GitignoreEntries {
     $added = @()
     foreach ($group in $groups) {
         $missing = @($group | Where-Object { $present -cnotcontains $_ })
-        if ($missing.Count -eq 0) { continue }
-        $negations = @($group | Where-Object { $_.StartsWith("!") -and $missing -cnotcontains $_ })
-        $added += $missing + $negations
+        # A negation alone adds nothing: above the project's own ignore rule it has no effect.
+        if (-not ($missing | Where-Object { -not $_.StartsWith("!") })) { continue }
+        $added += $missing
     }
     if ($added.Count -eq 0) { return }
     $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
-    $lead = if ($text.Length -eq 0 -or $text.EndsWith("`n")) { "" } else { $eol }
     $block = (@("# Secrets and local state") + $added) -join $eol
-    [System.IO.File]::AppendAllText($path, "$lead$eol$block$eol", (New-Object System.Text.UTF8Encoding($false)))
+    [System.IO.File]::WriteAllText($path, "$block$eol$eol$text", (New-Object System.Text.UTF8Encoding($false)))
+    # The starter copy reported this file as skipped; it has now been changed.
+    $script:skipped = @($script:skipped | Where-Object { $_ -ne $path })
     $script:copied += "$path (added $($added -join ', '))"
 }
 
@@ -487,6 +488,13 @@ function Set-ExecutableBit {
     if ([System.IO.Path]::DirectorySeparatorChar -eq "/") { & chmod +x @files }
     $relative = @($files | ForEach-Object { $_.Substring($TargetDir.Length).TrimStart("\", "/").Replace("\", "/") })
     if (Test-Path (Join-Path $TargetDir ".git")) {
+        # `git add` fails on an ignored path, so those are left out and reported on their own.
+        $ignored = @(& git -C $TargetDir check-ignore -- @relative)
+        if ($ignored.Count -gt 0) {
+            Write-Warning "Not staged, ignored by .gitignore: $($ignored -join ', ')"
+            $relative = @($relative | Where-Object { $ignored -cnotcontains $_ })
+            if ($relative.Count -eq 0) { return }
+        }
         & git -C $TargetDir add --chmod=+x -- @relative
         if ($LASTEXITCODE -eq 0) {
             Write-Host "Staged as executable: $($relative -join ', ')"

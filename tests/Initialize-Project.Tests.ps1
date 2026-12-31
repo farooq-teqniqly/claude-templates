@@ -507,19 +507,56 @@ Describe "Initialize-Project.ps1 -Stack js scaffold behaviours" {
         }
     }
 
-    It "appends the missing secret entries to an existing .gitignore, once" {
+    It "adds the missing secret entries to an existing .gitignore, once" {
         $dir = New-TempDir
         try {
             Set-Content (Join-Path $dir ".gitignore") "node_modules/`n.env`n!.env.example" -NoNewline
-            (Invoke-InitJs $dir).ExitCode | Should -Be 0
+            $first = Invoke-InitJs $dir
+            $first.ExitCode | Should -Be 0 -Because $first.Output
             (Invoke-InitJs $dir).ExitCode | Should -Be 0
             $lines = @(Get-Content (Join-Path $dir ".gitignore"))
-            $lines[0..2] | Should -Be @("node_modules/", ".env", "!.env.example")
+            $lines[-3..-1] | Should -Be @("node_modules/", ".env", "!.env.example")
+            # Changed, so not also listed under the skipped files.
+            @([regex]::Matches($first.Output, '\.gitignore')).Count | Should -Be 1 -Because $first.Output
             foreach ($entry in ".env.*", ".dev.vars", ".dev.vars.*", "!.dev.vars.example", ".wrangler/", ".cloudflare/") {
                 @($lines -ceq $entry).Count | Should -Be 1 -Because $entry
             }
-            # The negation is repeated, or the appended .env.* would ignore the example file.
+            # The negation comes after the added .env.*, which would otherwise ignore the example file.
             [array]::LastIndexOf($lines, "!.env.example") | Should -BeGreaterThan ([array]::IndexOf($lines, ".env.*"))
+        } finally {
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It "keeps the project's own .gitignore negations in effect" {
+        $dir = New-TempDir
+        try {
+            & git -C $dir init -q
+            Set-Content (Join-Path $dir ".gitignore") "node_modules/`n.env*`n!.env.example`n!.env.sample"
+            (Invoke-InitJs $dir).ExitCode | Should -Be 0
+            foreach ($name in ".env.sample", ".env.example") {
+                & git -C $dir check-ignore -q -- $name
+                $LASTEXITCODE | Should -Be 1 -Because "$name must stay trackable"
+            }
+            & git -C $dir check-ignore -q -- .env.local
+            $LASTEXITCODE | Should -Be 0
+        } finally {
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It "stages the other files when a copied hook or script is ignored" {
+        $dir = New-TempDir
+        try {
+            & git -C $dir init -q
+            Set-Content (Join-Path $dir ".gitignore") ".claude/"
+            $r = Invoke-InitJs $dir
+            $r.ExitCode | Should -Be 0 -Because $r.Output
+            $r.Output | Should -Match "Not staged, ignored by \.gitignore"
+            $r.Output | Should -Not -Match "Before the first commit"
+            $staged = @(& git -C $dir ls-files -s -- .githooks)
+            $staged.Count | Should -Be 3
+            $staged | ForEach-Object { $_ | Should -Match '^100755 ' }
         } finally {
             Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
         }
@@ -701,6 +738,63 @@ Describe "Initialize-Project.ps1 -Stack js -IncludeDdd on an existing project" {
         } finally {
             Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
         }
+    }
+}
+
+Describe "Initialize-Project.ps1 -Stack js with stubbed node and npm" {
+    BeforeAll {
+        # Puts stub node, npm and npx first on PATH; npm and npx log how they were called.
+        function Invoke-WithStubs([string] $NodeVersion, [string] $NpmVersion, [string] $AppType) {
+            $root = New-TempDir
+            $bin = Join-Path $root "bin"
+            $target = Join-Path $root "target"
+            New-Item -ItemType Directory -Path $bin, $target | Out-Null
+            $log = Join-Path $bin "calls.log"
+            $versions = @{ node = "v$NodeVersion"; npm = $NpmVersion; npx = $NpmVersion }
+            foreach ($tool in $versions.Keys) {
+                if ($IsWindows) {
+                    Set-Content (Join-Path $bin "$tool.cmd") @(
+                        "@echo off"
+                        "if `"%~1`"==`"--version`" (echo $($versions[$tool])) else (echo $tool %*>>`"%~dp0calls.log`")"
+                    )
+                } else {
+                    $stub = Join-Path $bin $tool
+                    [System.IO.File]::WriteAllText($stub,
+                        "#!/bin/sh`nif [ `"`$1`" = --version ]; then echo $($versions[$tool]); else echo `"$tool `$*`" >>'$log'; fi`n")
+                    & chmod +x $stub
+                }
+            }
+            $path = $env:PATH
+            try {
+                $env:PATH = $bin + [System.IO.Path]::PathSeparator + $path
+                $output = & pwsh -NoProfile -File $script:ScriptPath -TargetDir $target -ProjectName demo -Stack js -AppType $AppType 2>&1 | Out-String
+                $code = $LASTEXITCODE
+            } finally {
+                $env:PATH = $path
+            }
+            $calls = @(if (Test-Path $log) { Get-Content $log | ForEach-Object Trim })
+            Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+            [pscustomobject]@{ ExitCode = $code; Output = $output; Calls = $calls }
+        }
+    }
+
+    It "installs with <Expected> when npm is <Npm>" -ForEach @(
+        @{ Npm = "10.9.4"; Expected = "npm install --no-fund" }
+        @{ Npm = "11.6.0"; Expected = "npx --yes npm@10 install --no-fund" }
+    ) {
+        $r = Invoke-WithStubs "22.19.0" $Npm "frontend"
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $r.Calls | Should -Be @($Expected)
+    }
+
+    It "warns about Node <Node> for -AppType <AppType>: <Warns>" -ForEach @(
+        @{ Node = "22.18.0"; AppType = "api"; Warns = $true }
+        @{ Node = "22.19.0"; AppType = "api"; Warns = $false }
+        @{ Node = "22.18.0"; AppType = "frontend"; Warns = $false }
+    ) {
+        $r = Invoke-WithStubs $Node "10.9.4" $AppType
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        ($r.Output -match "is too old") | Should -Be $Warns -Because $r.Output
     }
 }
 
