@@ -50,6 +50,11 @@ Describe "Starter workflow <Name> gating" -ForEach $ci {
         "docs/notes.md" | Should -Not -Match $pattern
     }
 
+    It "skips the Sonar job for Dependabot, which cannot read its token, and still tests" {
+        $script:text | Should -Match "head\.repo\.full_name == github\.repository && github\.actor != 'dependabot\[bot\]'"
+        $script:text | Should -Match "head\.repo\.full_name != github\.repository \|\| github\.actor == 'dependabot\[bot\]'"
+    }
+
     It "cancels superseded runs on pull requests only" {
         $script:text | Should -Match "github\.event_name == 'pull_request' && github\.ref \|\| github\.run_id"
         $script:text | Should -Match "cancel-in-progress: \`$\{\{ github\.event_name == 'pull_request' \}\}"

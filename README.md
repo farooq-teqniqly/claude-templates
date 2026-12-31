@@ -199,16 +199,34 @@ Then apply:
 ..\claude-templates\Protect-MainBranch.ps1 -TargetDir .
 ```
 
-After that, on a repo that had no protection, changes reach the branch only through pull requests, which must be up to date and
-pass the `changes`, `build`, `workflow-lint`, `sonarqube-analysis` and GitGuardian checks. Jobs you removed from
-`ci.yaml` are not required. Pass `-SkipGitGuardian` if the GitGuardian app is not installed on the
-repo. Administrators can override a failing check or an out-of-date branch; the pull request
-requirement has no bypass.
+The script creates one ruleset named `main` with no bypass. Changes then reach the branch only
+through pull requests, merged by squash, that pass the `changes`, `build`, `workflow-lint`,
+`sonarqube-analysis` and GitGuardian checks, plus `docs-lint` where the repo has
+`docs-lint.yaml`. The ruleset does not require a branch to be up to date before merging. Jobs
+you removed are not required. Pass `-SkipGitGuardian` if the GitGuardian app is not installed on
+the repo. To get past a failing check you have to edit the ruleset.
 
-The script manages a ruleset named `main` and the branch protection separately: it creates the one
-that is missing and keeps the one that exists, with a warning. `-Force` replaces both, removing any
-protection settings and required checks the script does not set; there is no undo. GitHub offers
-these rules on private repos only with a paid plan.
+A required check is matched by its job ID. Giving one of those jobs a `name:` or a matrix stops
+the check from reporting and blocks every pull request. A `paths` filter on the `pull_request`
+trigger of `docs-lint.yaml` blocks the pull requests it filters out.
+
+An existing `main` ruleset is kept, with a warning. `-Force` overwrites the whole ruleset with
+the script's values, so other rules and required checks are removed and settings such as
+approvals and bypass actors are reset; there is no undo. The script never changes classic
+branch protection, which still applies alongside the ruleset, including its own required checks
+and any up-to-date requirement. GitHub offers rulesets on private repos only with a paid plan.
+
+A repo protected by an earlier version of this script has its required checks in classic
+protection, not in the ruleset. Run with `-Force -WhatIf`, then with `-Force`, check the ruleset
+in the repository settings, and only then remove classic protection. The ruleset does not carry
+over classic requirements such as approvals, code owner review, resolved conversations, signed
+commits, an up-to-date branch or push restrictions; keep classic protection if you still need any
+of them.
+
+A .NET repo bootstrapped from an earlier version of the starter fails `sonarqube-analysis` on
+Dependabot pull requests, which cannot read `SONAR_TOKEN`, and so cannot merge them. Copy the
+`Run tests` and `sonarqube-analysis` conditions from `starter/.github/workflows/ci.yaml`, or add
+`SONAR_TOKEN` as a Dependabot secret.
 
 ## Local development
 

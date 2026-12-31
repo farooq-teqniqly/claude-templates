@@ -4,16 +4,16 @@
 
 .DESCRIPTION
     Run after the bootstrap files have been pushed: once protected, the branch takes changes
-    only through pull requests. Applies two layers:
-      - a ruleset named "main": pull request required (no approvals), no force push, no
-        deletion, no bypass;
-      - branch protection: required status checks, branch up to date before merging.
-        Administrators can override a failing check.
-    Each layer is handled on its own: a missing one is created, an existing one is left as
-    is unless -Force is passed.
+    only through pull requests. Creates one ruleset named "main" with no bypass:
+      - pull request required (no approvals), squash merge only;
+      - no force push, no deletion;
+      - required status checks. The branch need not be up to date before merging.
+    An existing "main" ruleset is left as is unless -Force is passed. Classic branch
+    protection is never changed; the script warns when the branch has it.
 
-    The required checks are the changes, build, workflow-lint and sonarqube-analysis jobs found in the
-    repo's .github/workflows/ci.yaml, so a deleted job is never waited for, plus GitGuardian.
+    The required checks are the changes, build, workflow-lint and sonarqube-analysis jobs found
+    in the repo's .github/workflows/ci.yaml, and docs-lint from docs-lint.yaml when that file
+    exists, so a deleted job is never waited for, plus GitGuardian.
 
 .PARAMETER TargetDir
     Root of the bootstrapped repo. Must be a clone with a GitHub remote.
@@ -23,8 +23,9 @@
     the repo, or pull requests will wait for that check forever.
 
 .PARAMETER Force
-    Replace existing branch protection and an existing ruleset named "main". Protection
-    settings this script does not set, including other required checks, are removed.
+    Replace an existing ruleset named "main". The whole ruleset is overwritten with this
+    script's values: other rules and required checks are removed, and settings such as
+    required approvals and bypass actors are reset.
 
 .EXAMPLE
     .\Protect-MainBranch.ps1 -TargetDir C:\src\my\my-api -WhatIf
@@ -80,54 +81,88 @@ function Send-Json {
     }
 }
 
+# Job IDs are the keys one level under the top-level jobs: mapping, at whatever indentation.
+function Get-JobId {
+    param([string] $Path)
+    $inJobs = $false
+    $jobIndent = $null
+    foreach ($line in [System.IO.File]::ReadAllText($Path) -split "\r?\n") {
+        if ($line -match '^\s*(#.*)?$') { continue }
+        if ($line -match '^\S') {
+            $inJobs = $line -match '^jobs:\s*(#.*)?$'
+            continue
+        }
+        if (-not $inJobs) { continue }
+        $indent = $line.Length - $line.TrimStart(' ').Length
+        if ($null -eq $jobIndent) { $jobIndent = $indent }
+        if ($indent -eq $jobIndent -and $line -match '^ +(["'']?)([\w-]+)\1:\s*(#.*)?$') { $Matches[2] }
+    }
+}
+
+# Under StrictMode, reading a property that a response omits throws.
+function Get-Property {
+    param($InputObject, [string] $Name)
+    if ($InputObject -and $InputObject.PSObject.Properties[$Name]) { $InputObject.$Name }
+}
+
+# Names the existing checks the proposed ones will not enforce: a missing name, or a name pinned
+# to another app. An app ID that is absent or -1 means any app may report the check.
+function Get-Unenforced {
+    param($Existing, [string] $AppProperty, $Proposed)
+    foreach ($check in $Existing) {
+        $match = @($Proposed | Where-Object { $_.context -eq $check.context })
+        $app = Get-Property $check $AppProperty
+        if ($match.Count -eq 0) {
+            $check.context
+        } elseif ($app -gt 0 -and $app -ne $match[0].integration_id) {
+            "$($check.context) (from app $app)"
+        }
+    }
+}
+
 # .NET file APIs resolve a relative path against the process directory, not this location.
 $TargetDir = (Resolve-Path -LiteralPath $TargetDir).ProviderPath
 $ciPath = Join-Path $TargetDir ".github/workflows/ci.yaml"
 if (-not (Test-Path -LiteralPath $ciPath)) {
     throw "No .github/workflows/ci.yaml in '$TargetDir'. Bootstrap the repo first."
 }
-$ci = [System.IO.File]::ReadAllText($ciPath)
 
-# Job IDs are the keys one level under the top-level jobs: mapping, at whatever indentation.
-$jobIds = @()
-$inJobs = $false
-$jobIndent = $null
-foreach ($line in $ci -split "\r?\n") {
-    if ($line -match '^\s*(#.*)?$') { continue }
-    if ($line -match '^\S') {
-        $inJobs = $line -match '^jobs:\s*(#.*)?$'
-        continue
-    }
-    if (-not $inJobs) { continue }
-    $indent = $line.Length - $line.TrimStart(' ').Length
-    if ($null -eq $jobIndent) { $jobIndent = $indent }
-    if ($indent -eq $jobIndent -and $line -match '^ +([\w-]+):\s*(#.*)?$') { $jobIds += $Matches[1] }
+$expected = @(@{ Path = $ciPath; Jobs = "changes", "build", "workflow-lint", "sonarqube-analysis" })
+# Only the .NET starter ships this workflow.
+$docsLintPath = Join-Path $TargetDir ".github/workflows/docs-lint.yaml"
+if (Test-Path -LiteralPath $docsLintPath) {
+    $expected += @{ Path = $docsLintPath; Jobs = @("docs-lint") }
 }
 
 $checks = @()
-foreach ($job in "changes", "build", "workflow-lint", "sonarqube-analysis") {
-    if ($jobIds -ccontains $job) {
-        $checks += @{ context = $job; app_id = $actionsAppId }
-    } else {
-        Write-Warning "No '$job' job found in $ciPath, so it will not be required."
+foreach ($workflow in $expected) {
+    $jobIds = @(Get-JobId $workflow.Path)
+    foreach ($job in $workflow.Jobs) {
+        if ($jobIds -ccontains $job) {
+            $checks += @{ context = $job; integration_id = $actionsAppId }
+        } else {
+            Write-Warning "No '$job' job found in $($workflow.Path), so it will not be required."
+        }
     }
 }
 if (-not $SkipGitGuardian) {
-    $checks += @{ context = "GitGuardian Security Checks"; app_id = $gitGuardianAppId }
+    $checks += @{ context = "GitGuardian Security Checks"; integration_id = $gitGuardianAppId }
 }
-if ($checks.Count -eq 0) { throw "No checks to require: none of the expected jobs are in $ciPath." }
+if ($checks.Count -eq 0) { throw "No checks to require: none of the expected jobs are in the workflows." }
+$names = @($checks | ForEach-Object { $_.context })
 
-$repo = ConvertFrom-Json (Invoke-GhOrThrow @("repo", "view", "--json", "nameWithOwner,defaultBranchRef"))
+$repo = ConvertFrom-Json (Invoke-GhOrThrow @("repo", "view", "--json", "nameWithOwner,defaultBranchRef,squashMergeAllowed"))
 $api = "repos/$($repo.nameWithOwner)"
 $branch = $repo.defaultBranchRef.name
-$protection = "$api/branches/$branch/protection"
-
-# Branch protection is replaced as a whole, so look before writing.
-$current = Invoke-Gh @("api", $protection)
-if ($current.Code -ne 0 -and $current.Text -notmatch "Branch not protected") {
-    throw "Could not read the protection of '$branch':`n$($current.Text)"
+if (-not $repo.squashMergeAllowed) {
+    throw "$($repo.nameWithOwner) does not allow squash merging, so a squash-only rule would block every pull request. Enable it in the repository settings first."
 }
-$isProtected = $current.Code -eq 0
+
+# Classic protection applies on top of a ruleset, so its rules stay in force.
+$classic = Invoke-Gh @("api", "$api/branches/$branch/protection")
+if ($classic.Code -ne 0 -and $classic.Text -notmatch "Branch not protected") {
+    throw "Could not read the protection of '$branch':`n$($classic.Text)"
+}
 
 # Ruleset names are unique, so an existing one is updated, never created again.
 # The list is paginated; --jq prints one object per line across all the pages.
@@ -137,35 +172,44 @@ $existing = @($listed -split "\n" | Where-Object { $_ } | ForEach-Object { Conve
     Where-Object { $_.name -eq "main" })
 $hasRuleset = $existing.Count -gt 0
 
-$writeRuleset = $Force -or -not $hasRuleset
-$writeProtection = $Force -or -not $isProtected
-if (-not $writeRuleset) {
-    Write-Warning "Ruleset 'main' already exists on $($repo.nameWithOwner); left as is, so check that it requires a pull request. Use -Force to replace it."
-}
-if (-not $writeProtection) {
-    Write-Warning "'$branch' of $($repo.nameWithOwner) already has branch protection; left as is, so its required checks are unchanged. Use -Force to replace it."
-}
-if (-not ($writeRuleset -or $writeProtection)) { return }
-
-$actions = @()
-if ($writeRuleset) {
-    $verb = if ($hasRuleset) { "replace" } else { "create" }
-    $actions += "$verb ruleset 'main' (pull request required)"
-}
-if ($writeProtection) {
-    $names = @($checks | ForEach-Object { $_.context })
-    $actions += "require the checks: $($names -join ', ')"
-    if ($isProtected) {
-        $settings = ConvertFrom-Json $current.Text
-        $dropped = @()
-        # Absent or null when the protection requires no checks.
-        if ($settings.PSObject.Properties["required_status_checks"] -and $settings.required_status_checks) {
-            $dropped = @($settings.required_status_checks.contexts | Where-Object { $names -notcontains $_ })
-        }
-        $lost = "protection settings this script does not set"
-        if ($dropped.Count -gt 0) { $lost += ", and the required checks: $($dropped -join ', ')" }
-        Write-Warning "-Force replaces the protection of '$branch', removing $lost."
+# Classic protection may hold the only required checks (an earlier version of this script put
+# them there), so removing it is advised only once this run's ruleset replaces it.
+if ($classic.Code -eq 0) {
+    $advice = if ($hasRuleset -and -not $Force) {
+        "Do not remove it yet: this run leaves the existing ruleset 'main' unchanged, and it may not require the same checks. Run with -Force first."
+    } else {
+        $required = Get-Property (ConvertFrom-Json $classic.Text) "required_status_checks"
+        $old = @(Get-Property $required "checks" | Where-Object { $_ })
+        # "contexts" is the older form of the list, with names only.
+        $listedNames = @($old | ForEach-Object { $_.context })
+        $old += @(Get-Property $required "contexts" | Where-Object { $_ -and $listedNames -notcontains $_ } |
+            ForEach-Object { [pscustomobject]@{ context = $_ } })
+        $unrequired = @(Get-Unenforced $old "app_id" $checks)
+        $text = "Remove it in the repository settings only after the ruleset is in place, if the ruleset is to replace it." +
+            " The ruleset does not carry over classic requirements such as approvals, code owner review, resolved" +
+            " conversations, signed commits, an up-to-date branch or push restrictions; keep classic protection if you" +
+            " still need any of them."
+        if ($unrequired.Count -gt 0) { $text += " It requires checks the ruleset will not require: $($unrequired -join ', ')." }
+        $text
     }
+    Write-Warning "'$branch' of $($repo.nameWithOwner) also has classic branch protection, which still applies. $advice"
+}
+
+if ($hasRuleset -and -not $Force) {
+    Write-Warning "Ruleset 'main' already exists on $($repo.nameWithOwner); left as is, so check its rules and required checks. Use -Force to replace it."
+    return
+}
+
+$verb = if ($hasRuleset) { "replace" } else { "create" }
+$actions = @("$verb ruleset 'main' (pull request, squash only)", "require the checks: $($names -join ', ')")
+if ($hasRuleset) {
+    $current = ConvertFrom-Json (Invoke-GhOrThrow @("api", "$api/rulesets/$($existing[0].id)"))
+    $old = @($current.rules | Where-Object { $_.type -eq "required_status_checks" } |
+        ForEach-Object { $_.parameters.required_status_checks })
+    $dropped = @(Get-Unenforced $old "integration_id" $checks)
+    $lost = ""
+    if ($dropped.Count -gt 0) { $lost = " This removes the required checks: $($dropped -join ', ')." }
+    Write-Warning "-Force overwrites the whole ruleset 'main' with this script's values: other rules are removed, and settings such as approvals and bypass actors are reset.$lost"
 }
 $summary = $actions -join "; "
 if (-not $PSCmdlet.ShouldProcess("$($repo.nameWithOwner) '$branch'", $summary)) { return }
@@ -182,33 +226,28 @@ $ruleset = @{
         @{
             type = "pull_request"
             parameters = @{
+                allowed_merge_methods = @("squash")
                 required_approving_review_count = 0
                 dismiss_stale_reviews_on_push = $false
                 require_code_owner_review = $false
                 require_last_push_approval = $false
                 required_review_thread_resolution = $false
             }
+        },
+        @{
+            type = "required_status_checks"
+            parameters = @{
+                strict_required_status_checks_policy = $false
+                required_status_checks = @($checks)
+            }
         }
     )
 }
 
-if ($writeRuleset) {
-    if ($hasRuleset) {
-        Send-Json "PUT" "$api/rulesets/$($existing[0].id)" $ruleset
-    } else {
-        Send-Json "POST" "$api/rulesets" $ruleset
-    }
-}
-
-if ($writeProtection) {
-    Send-Json "PUT" $protection @{
-        required_status_checks = @{ strict = $true; checks = @($checks) }
-        enforce_admins = $false
-        required_pull_request_reviews = $null
-        restrictions = $null
-        allow_force_pushes = $false
-        allow_deletions = $false
-    }
+if ($hasRuleset) {
+    Send-Json "PUT" "$api/rulesets/$($existing[0].id)" $ruleset
+} else {
+    Send-Json "POST" "$api/rulesets" $ruleset
 }
 
 Write-Host "Updated '$branch' of $($repo.nameWithOwner): $summary."
