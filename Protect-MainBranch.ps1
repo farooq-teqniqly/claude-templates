@@ -88,9 +88,25 @@ if (-not (Test-Path -LiteralPath $ciPath)) {
 }
 $ci = [System.IO.File]::ReadAllText($ciPath)
 
+# Job IDs are the keys one level under the top-level jobs: mapping, at whatever indentation.
+$jobIds = @()
+$inJobs = $false
+$jobIndent = $null
+foreach ($line in $ci -split "\r?\n") {
+    if ($line -match '^\s*(#.*)?$') { continue }
+    if ($line -match '^\S') {
+        $inJobs = $line -match '^jobs:\s*(#.*)?$'
+        continue
+    }
+    if (-not $inJobs) { continue }
+    $indent = $line.Length - $line.TrimStart(' ').Length
+    if ($null -eq $jobIndent) { $jobIndent = $indent }
+    if ($indent -eq $jobIndent -and $line -match '^ +([\w-]+):\s*(#.*)?$') { $jobIds += $Matches[1] }
+}
+
 $checks = @()
 foreach ($job in "changes", "build", "sonarqube-analysis") {
-    if ($ci -match "(?m)^  $([regex]::Escape($job)):[ \t]*(#.*)?\r?$") {
+    if ($jobIds -ccontains $job) {
         $checks += @{ context = $job; app_id = $actionsAppId }
     } else {
         Write-Warning "No '$job' job found in $ciPath, so it will not be required."
@@ -114,8 +130,11 @@ if ($current.Code -ne 0 -and $current.Text -notmatch "Branch not protected") {
 $isProtected = $current.Code -eq 0
 
 # Ruleset names are unique, so an existing one is updated, never created again.
-$existing = @(ConvertFrom-Json (Invoke-GhOrThrow @("api", "$api/rulesets?includes_parents=false")) |
-    ForEach-Object { $_ } | Where-Object { $_.name -eq "main" })
+# The list is paginated; --jq prints one object per line across all the pages.
+$listed = Invoke-GhOrThrow @("api", "--paginate", "$api/rulesets?includes_parents=false&per_page=100",
+    "--jq", ".[] | {id, name}")
+$existing = @($listed -split "\n" | Where-Object { $_ } | ForEach-Object { ConvertFrom-Json $_ } |
+    Where-Object { $_.name -eq "main" })
 $hasRuleset = $existing.Count -gt 0
 
 $writeRuleset = $Force -or -not $hasRuleset
@@ -139,7 +158,8 @@ if ($writeProtection) {
     if ($isProtected) {
         $settings = ConvertFrom-Json $current.Text
         $dropped = @()
-        if ($settings.PSObject.Properties["required_status_checks"]) {
+        # Absent or null when the protection requires no checks.
+        if ($settings.PSObject.Properties["required_status_checks"] -and $settings.required_status_checks) {
             $dropped = @($settings.required_status_checks.contexts | Where-Object { $names -notcontains $_ })
         }
         $lost = "protection settings this script does not set"

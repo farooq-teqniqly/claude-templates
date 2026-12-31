@@ -17,13 +17,12 @@ BeforeAll {
 
         if ($line -like "repo view*") { return '{"nameWithOwner":"o/r","defaultBranchRef":{"name":"main"}}' }
         if ($line -eq "api repos/o/r/branches/main/protection") {
-            if ($global:ghProtected) {
-                return '{"required_status_checks":{"contexts":["build","worker-tests"]}}'
-            }
+            if ($global:ghProtected) { return $global:ghProtectionBody }
             $global:LASTEXITCODE = 1
             return $global:ghProtectionError
         }
-        if ($line -like "api repos/o/r/rulesets?*") { return $global:ghRulesets }
+        # One object per line, as gh prints them for --paginate with --jq.
+        if ($line -like "api --paginate repos/o/r/rulesets?*") { return $global:ghRulesets }
         return '{}'
     }
 
@@ -32,7 +31,7 @@ BeforeAll {
 
 AfterAll {
     Remove-Item function:\gh
-    Remove-Variable ghCalls, ghProtected, ghProtectionError, ghRulesets -Scope Global
+    Remove-Variable ghCalls, ghProtected, ghProtectionBody, ghProtectionError, ghRulesets -Scope Global
 }
 
 Describe "Protect-MainBranch with the <Starter> workflow" -ForEach @(
@@ -41,7 +40,8 @@ Describe "Protect-MainBranch with the <Starter> workflow" -ForEach @(
     BeforeEach {
         $global:ghCalls = @()
         $global:ghProtected = $false
-        $global:ghRulesets = '[]'
+        $global:ghRulesets = @()
+        $global:ghProtectionBody = '{"required_status_checks":{"contexts":["build","worker-tests"]}}'
         $global:ghProtectionError = "gh: Branch not protected (HTTP 404)"
         $script:repo = Join-Path $TestDrive ([guid]::NewGuid())
         New-Item -ItemType Directory "$script:repo/.github/workflows" -Force | Out-Null
@@ -83,6 +83,27 @@ Describe "Protect-MainBranch with the <Starter> workflow" -ForEach @(
         (Get-Writes)[1].Body.required_status_checks.checks.context | Should -Contain "build"
     }
 
+    It "finds jobs at another indentation" {
+        $ci = "$script:repo/.github/workflows/ci.yaml"
+        (Get-Content $ci -Raw) -replace "(?m)^( +)", '$1$1' | Set-Content $ci
+
+        & $script:protect -TargetDir $script:repo
+
+        (Get-Writes)[1].Body.required_status_checks.checks.context |
+            Should -Be "changes", "build", "sonarqube-analysis", "GitGuardian Security Checks"
+    }
+
+    It "ignores a key named like a job outside the jobs mapping" {
+        $ci = "$script:repo/.github/workflows/ci.yaml"
+        $text = (Get-Content $ci -Raw).Replace("  sonarqube-analysis:", "  other:")
+        "env:`n  sonarqube-analysis: x`n$text" | Set-Content $ci
+
+        & $script:protect -TargetDir $script:repo -WarningAction SilentlyContinue
+
+        (Get-Writes)[1].Body.required_status_checks.checks.context |
+            Should -Not -Contain "sonarqube-analysis"
+    }
+
     It "reads ci.yaml from the PowerShell location when -TargetDir is relative" {
         Push-Location $script:repo
         try { & $script:protect -TargetDir . } finally { Pop-Location }
@@ -105,7 +126,7 @@ Describe "Protect-MainBranch with the <Starter> workflow" -ForEach @(
     }
 
     It "leaves an existing ruleset alone without -Force and still adds protection" {
-        $global:ghRulesets = '[{"id":7,"name":"main"}]'
+        $global:ghRulesets = '{"id":7,"name":"main"}'
 
         & $script:protect -TargetDir $script:repo -WarningAction SilentlyContinue
 
@@ -126,7 +147,7 @@ Describe "Protect-MainBranch with the <Starter> workflow" -ForEach @(
 
     It "writes nothing without -Force when both already exist" {
         $global:ghProtected = $true
-        $global:ghRulesets = '[{"id":7,"name":"main"}]'
+        $global:ghRulesets = '{"id":7,"name":"main"}'
 
         & $script:protect -TargetDir $script:repo -WarningAction SilentlyContinue
 
@@ -135,7 +156,7 @@ Describe "Protect-MainBranch with the <Starter> workflow" -ForEach @(
 
     It "replaces both with -Force and names the checks it removes" {
         $global:ghProtected = $true
-        $global:ghRulesets = '[{"id":7,"name":"main"}]'
+        $global:ghRulesets = '{"id":7,"name":"main"}'
 
         & $script:protect -TargetDir $script:repo -Force -WarningVariable warnings -WarningAction SilentlyContinue
 
@@ -143,6 +164,27 @@ Describe "Protect-MainBranch with the <Starter> workflow" -ForEach @(
         $writes[0].Line | Should -BeLike "api -X PUT repos/o/r/rulesets/7 *"
         $writes[1].Line | Should -BeLike "api -X PUT repos/o/r/branches/main/protection *"
         "$warnings" | Should -BeLike "*required checks: worker-tests.*"
+    }
+
+    It "finds the ruleset on a later page" {
+        $global:ghRulesets = @('{"id":1,"name":"other"}', '{"id":7,"name":"main"}')
+
+        & $script:protect -TargetDir $script:repo -Force
+
+        (Get-Writes)[0].Line | Should -BeLike "api -X PUT repos/o/r/rulesets/7 *"
+        @($global:ghCalls.Line -like "api --paginate *rulesets?*") | Should -HaveCount 1
+    }
+
+    It "replaces protection that has <Case> with -Force" -ForEach @(
+        @{ Case = "null required checks"; Body = '{"required_status_checks":null}' }
+        @{ Case = "no required checks key"; Body = '{"enforce_admins":{"enabled":false}}' }
+    ) {
+        $global:ghProtected = $true
+        $global:ghProtectionBody = $Body
+
+        & $script:protect -TargetDir $script:repo -Force -WarningAction SilentlyContinue
+
+        (Get-Writes)[1].Line | Should -BeLike "api -X PUT repos/o/r/branches/main/protection *"
     }
 
     It "writes nothing with -WhatIf" {
