@@ -22,8 +22,7 @@
 .PARAMETER Stack
     "dotnet" (default) or "js". "js" copies the stack-neutral starter files plus starter-js/
     (package.json, ESLint, Prettier, Vitest, Node hooks and CI), the JS baseline, and the
-    app scaffold chosen by -AppType, then runs `npm install` to create package-lock.json. The
-    .NET switch -IncludeDdd is rejected with it.
+    app scaffold chosen by -AppType, then runs `npm install` to create package-lock.json.
 
 .PARAMETER AppType
     Only with -Stack js. "frontend" (default): static vanilla JS under src/web, Bootstrap from a
@@ -31,9 +30,12 @@
     serves src/web as static assets and handles /api/*.
 
 .PARAMETER IncludeDdd
-    Also copy CLAUDE-domain-driven-design.md and import it from CLAUDE.md. Also ensures the
-    target's Directory.Packages.props pins TngTech.ArchUnitNET and
+    Also copy CLAUDE-domain-driven-design.md and its companion for the stack
+    (CLAUDE-domain-driven-design-dotnet.md or -js.md), and import both from CLAUDE.md.
+    .NET: ensures the target's Directory.Packages.props pins TngTech.ArchUnitNET and
     TngTech.ArchUnitNET.xUnitV3 (added if missing, even when the file already existed).
+    JS: adds an ESLint rule for the layer and bounded-context boundaries, with its tests, and
+    enables it in eslint.config.js (even when the file already existed).
 
 .NOTES
     Also scaffolds <ProjectName>.slnx and the projects with the dotnet CLI: src/<ProjectName> and
@@ -47,6 +49,9 @@
 
 .EXAMPLE
     .\Initialize-Project.ps1 -TargetDir C:\src\other\my-site -ProjectName my-site -Stack js -AppType frontend
+
+.EXAMPLE
+    .\Initialize-Project.ps1 -TargetDir C:\src\other\my-api -ProjectName my-api -Stack js -AppType api -IncludeDdd
 #>
 [CmdletBinding()]
 param(
@@ -70,6 +75,9 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+# ValidateSet ignores case, but $Stack also names a file to copy.
+$Stack = $Stack.ToLowerInvariant()
+
 # .NET: the name becomes the assembly and namespace prefix (<Name>.Domain), the .slnx filename
 # and part of the SonarCloud project key, so it must be a valid .NET identifier path.
 # JS: it becomes the npm package and Worker name (lowercased, '.' and '_' mapped to '-') and
@@ -78,10 +86,6 @@ $ErrorActionPreference = "Stop"
 if ($Stack -eq "js") {
     if ($ProjectName -notmatch '^[A-Za-z]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?\z') {
         Write-Error "ProjectName '$ProjectName' is not valid for -Stack js. Use letters, digits, '.', '_' and '-', starting with a letter (e.g. 'cloudflare-identity')."
-        exit 1
-    }
-    if ($IncludeDdd) {
-        Write-Error "-IncludeDdd is a .NET module and cannot be combined with -Stack js."
         exit 1
     }
 } else {
@@ -413,6 +417,7 @@ function Copy-Tree {
 # docs/agents, the Conventional Commits hook, line-ending rules, the Markdown lint, the
 # PR description check) and take everything else from starter-js/.
 $sharedStarterPattern = '^(\.claude/|docs/agents/|\.githooks/commit-msg$|\.gitattributes$|\.markdownlint-cli2\.yaml$|\.github/workflows/(docs-lint|pr-description)\.yaml$)'
+$dddDocs = @("CLAUDE-domain-driven-design.md", "CLAUDE-domain-driven-design-$Stack.md")
 $jsIncludeUi = ($Stack -eq "js") -and ($AppType -ne "api")
 $createdPackageJson = $false
 
@@ -430,6 +435,28 @@ function Invoke-Npm {
     if ($LASTEXITCODE -ne 0) {
         throw "npm $($Arguments -join ' ') failed (exit $LASTEXITCODE):`n$($output -join "`n")"
     }
+}
+
+# Enables the layer-boundaries rule in the target's eslint.config.js. Edits only a file that
+# still has the starter's text (in either line ending): anything else is the project's own, and
+# guessing at its structure could break it, so the manual step is reported instead.
+function Add-LayerBoundariesConfig {
+    $path = Join-Path $TargetDir "eslint.config.js"
+    $import = 'import { layerBoundaries } from "./scripts/eslint-layer-boundaries.js";'
+    $text = [System.IO.File]::ReadAllText($path)
+    $isImported = $text -match '(?m)^import .*eslint-layer-boundaries'
+    $isListed = $text -match '(?m)^(?!\s*(//|/?\*|import\b)).*\blayerBoundaries\b'
+    if ($isImported -and $isListed) { return }
+
+    $starterText = [System.IO.File]::ReadAllText((Join-Path $templateRoot "starter-js/eslint.config.js")).Replace("`r`n", "`n")
+    if ($text.Replace("`r`n", "`n") -cne $starterText) {
+        $script:skipped += "$path (add '$import' and list layerBoundaries in the exported array manually)"
+        return
+    }
+    $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $lastImport = 'import globals from "globals";' + "`n"
+    $edited = $starterText.Replace($lastImport, "$lastImport$import`n") -replace '\n\];\n\z', "`n  layerBoundaries,`n];`n"
+    [System.IO.File]::WriteAllText($path, $edited.Replace("`n", $eol), (New-Object System.Text.UTF8Encoding($false)))
 }
 
 # Writes package.json as the exact text Prettier emits, so a fresh scaffold passes
@@ -503,9 +530,16 @@ if (Test-Path $baselineDest) {
 
 # 3. Optional modules.
 if ($IncludeDdd) {
-    Copy-IfAbsent -Source (Join-Path $templateRoot "CLAUDE-domain-driven-design.md") -Destination (Join-Path $TargetDir "CLAUDE-domain-driven-design.md")
-    foreach ($id in "TngTech.ArchUnitNET", "TngTech.ArchUnitNET.xUnitV3") {
-        Add-PackageVersion -PackageId $id -Version "0.13.4"
+    foreach ($doc in $dddDocs) {
+        Copy-IfAbsent -Source (Join-Path $templateRoot $doc) -Destination (Join-Path $TargetDir $doc)
+    }
+    if ($Stack -eq "js") {
+        Copy-Tree -SourceRoot (Join-Path $templateRoot "js-app/ddd")
+        Add-LayerBoundariesConfig
+    } else {
+        foreach ($id in "TngTech.ArchUnitNET", "TngTech.ArchUnitNET.xUnitV3") {
+            Add-PackageVersion -PackageId $id -Version "0.13.4"
+        }
     }
 }
 
@@ -527,6 +561,13 @@ if ($Stack -eq "js") {
         Copy-IfAbsent -Source (Join-Path $templateRoot "CLAUDE-vanilla-js-ui.md") -Destination (Join-Path $TargetDir "CLAUDE-vanilla-js-ui.md")
     }
     New-PackageJson
+    if ($IncludeDdd) {
+        $packageJson = Join-Path $TargetDir "package.json"
+        $packageText = [System.IO.File]::ReadAllText($packageJson)
+        foreach ($tool in "eslint", "vitest" | Where-Object { $packageText -notmatch "`"$_`"\s*:\s*`"[\^~<>=]*\d" }) {
+            $skipped += "$packageJson (add the '$tool' dev dependency manually; the DDD lint rule and its tests need it)"
+        }
+    }
 
     # Generates package-lock.json, which CI's `npm ci` requires, and installs the hooks via the
     # prepare script. Runs for a package.json this run created, or when no lockfile exists yet
@@ -621,6 +662,12 @@ if ($Stack -ne "dotnet") {
 $claudeMd = Join-Path $TargetDir "CLAUDE.md"
 if (Test-Path $claudeMd) {
     $skipped += "$claudeMd (add '@CLAUDE-baseline.md' import manually)"
+    if ($IncludeDdd) {
+        $claudeText = [System.IO.File]::ReadAllText($claudeMd)
+        foreach ($doc in $dddDocs | Where-Object { -not $claudeText.Contains("@$_") }) {
+            $skipped += "$claudeMd (add '@$doc' import manually)"
+        }
+    }
     if (-not [System.IO.File]::ReadAllText($claudeMd).Contains("## Agent skills")) {
         $skipped += "$claudeMd (run /mattpocock-skills:setup-matt-pocock-skills to add its '## Agent skills' section)"
     }
@@ -633,7 +680,7 @@ if (Test-Path $claudeMd) {
         "",
         "@CLAUDE-baseline.md"
     )
-    if ($IncludeDdd) { $lines += "@CLAUDE-domain-driven-design.md" }
+    if ($IncludeDdd) { $lines += $dddDocs | ForEach-Object { "@$_" } }
     if ($jsIncludeUi) { $lines += "@CLAUDE-vanilla-js-ui.md" }
     $lines += @(
         "",

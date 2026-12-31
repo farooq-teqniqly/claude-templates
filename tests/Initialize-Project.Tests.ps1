@@ -295,15 +295,15 @@ Describe "Initialize-Project.ps1 with a skipped referenced project" {
 BeforeDiscovery {
     $jsCases = @(
         @{
-            AppType = "frontend"
+            AppType = "frontend"; Flags = @()
             Present = @("src/web/index.html", "src/web/js/main.js", "scripts/serve.js", "CLAUDE-vanilla-js-ui.md")
-            Absent = @("src/index.js", "wrangler.jsonc")
+            Absent = @("src/index.js", "wrangler.jsonc", "CLAUDE-domain-driven-design.md", "scripts/eslint-layer-boundaries.js")
             Deps = @("jsdom")
             NoDeps = @("wrangler")
             Build = $false
         }
         @{
-            AppType = "api"
+            AppType = "api"; Flags = @()
             Present = @("src/index.js", "src/health/health-handler.js", "wrangler.jsonc")
             Absent = @("src/web", "scripts/serve.js", "CLAUDE-vanilla-js-ui.md")
             Deps = @("wrangler")
@@ -311,9 +311,20 @@ BeforeDiscovery {
             Build = $true
         }
         @{
-            AppType = "both"
+            AppType = "both"; Flags = @()
             Present = @("src/index.js", "src/web/index.html", "wrangler.jsonc", "CLAUDE-vanilla-js-ui.md")
             Absent = @("scripts/serve.js")
+            Deps = @("wrangler", "jsdom")
+            NoDeps = @()
+            Build = $true
+        }
+        @{
+            AppType = "both"; Flags = @("-IncludeDdd")
+            Present = @(
+                "src/index.js", "CLAUDE-domain-driven-design.md", "CLAUDE-domain-driven-design-js.md",
+                "scripts/eslint-layer-boundaries.js", "tests/scripts/eslint-layer-boundaries.test.js"
+            )
+            Absent = @("CLAUDE-domain-driven-design-dotnet.md")
             Deps = @("wrangler", "jsdom")
             NoDeps = @()
             Build = $true
@@ -321,7 +332,7 @@ BeforeDiscovery {
     )
 }
 
-Describe "Initialize-Project.ps1 -Stack js -AppType <AppType>" -ForEach $jsCases {
+Describe "Initialize-Project.ps1 -Stack js -AppType <AppType> <Flags>" -ForEach $jsCases {
     BeforeAll {
         function Invoke-InitJs([string] $Dir, [string[]] $Extra) {
             $initArgs = @("-NoProfile", "-File", $script:ScriptPath, "-TargetDir", $Dir, "-ProjectName", "My.Demo_app", "-Stack", "js") + $Extra
@@ -340,9 +351,9 @@ Describe "Initialize-Project.ps1 -Stack js -AppType <AppType>" -ForEach $jsCases
         }
 
         $script:dir = New-TempDir
-        $script:first = Invoke-InitJs $script:dir @("-AppType", $AppType)
+        $script:first = Invoke-InitJs $script:dir (@("-AppType", $AppType) + $Flags)
         $script:snapshot = Get-Snapshot $script:dir
-        $script:second = Invoke-InitJs $script:dir @("-AppType", $AppType)
+        $script:second = Invoke-InitJs $script:dir (@("-AppType", $AppType) + $Flags)
         $script:afterSecond = Get-Snapshot $script:dir
         $script:package = Get-Content (Join-Path $script:dir "package.json") -Raw | ConvertFrom-Json
     }
@@ -528,6 +539,101 @@ Describe "Initialize-Project.ps1 -Stack js scaffold behaviours" {
     }
 }
 
+Describe "Initialize-Project.ps1 -Stack js -IncludeDdd on an existing project" {
+    BeforeAll {
+        function Invoke-InitJs([string[]] $Extra) {
+            $initArgs = @("-NoProfile", "-File", $script:ScriptPath, "-TargetDir", $script:dir, "-ProjectName", "demo", "-Stack", "js", "-AppType", "api") + $Extra
+            $output = & pwsh @initArgs 2>&1 | Out-String
+            [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
+        }
+        function Invoke-Lint {
+            Push-Location $script:dir
+            try {
+                $output = & npm run lint 2>&1 | Out-String
+                [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
+            } finally {
+                Pop-Location
+            }
+        }
+
+        $script:dir = New-TempDir
+        $script:config = Join-Path $script:dir "eslint.config.js"
+        $null = Invoke-InitJs @()
+        $script:original = [System.IO.File]::ReadAllText($script:config)
+        $script:added = Invoke-InitJs @("-IncludeDdd")
+    }
+    AfterAll { Remove-Item $script:dir -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It "reports the CLAUDE.md imports to add" {
+        $script:added.ExitCode | Should -Be 0 -Because $script:added.Output
+        $script:added.Output | Should -Match "add '@CLAUDE-domain-driven-design\.md' import"
+        $script:added.Output | Should -Match "add '@CLAUDE-domain-driven-design-js\.md' import"
+    }
+
+    It "makes lint fail on an import that points outward" {
+        (Invoke-Lint).ExitCode | Should -Be 0
+        $domain = Join-Path $script:dir "src/orders/domain"
+        New-Item -ItemType Directory -Path $domain | Out-Null
+        Set-Content (Join-Path $domain "order.js") 'import "../infrastructure/order-repository.js";'
+        $r = Invoke-Lint
+        Remove-Item (Join-Path $script:dir "src/orders") -Recurse -Force
+        $r.ExitCode | Should -Not -Be 0
+        $r.Output | Should -Match "ddd/layer-boundaries"
+    }
+
+    It "keeps the line endings of a CRLF config" {
+        [System.IO.File]::WriteAllText($script:config, ($script:original -replace "\r?\n", "`r`n"))
+        $null = Invoke-InitJs @("-IncludeDdd")
+        $text = [System.IO.File]::ReadAllText($script:config)
+        $text | Should -Match "layerBoundaries,\r\n\];"
+        $text | Should -Not -Match "(?<!\r)\n"
+    }
+
+    It "leaves a customized config alone and reports the manual step (<Case>)" -ForEach @(
+        @{ Case = "another shape"; Prefix = ""; With = "export default defineConfig([]);`n" }
+        @{ Case = "rule only in a comment"; Prefix = "// import { layerBoundaries } from './scripts/eslint-layer-boundaries.js';`n" }
+        @{ Case = "rule imported but not listed"; Prefix = "import { layerBoundaries } from './scripts/eslint-layer-boundaries.js';`n" }
+        @{ Case = "name already taken"; Prefix = "const layerBoundaries = {};`n" }
+    ) {
+        $custom = if ($Prefix) { $Prefix + $script:original } else { $With }
+        [System.IO.File]::WriteAllText($script:config, $custom)
+        $r = Invoke-InitJs @("-IncludeDdd")
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $r.Output | Should -Match "list layerBoundaries in the exported array manually"
+        [System.IO.File]::ReadAllText($script:config) | Should -Be $custom
+    }
+
+    It "stays silent about a customized config that lists the rule" {
+        [System.IO.File]::WriteAllText($script:config, $script:original)
+        $null = Invoke-InitJs @("-IncludeDdd")
+        $custom = [System.IO.File]::ReadAllText($script:config) + "// ours`n"
+        [System.IO.File]::WriteAllText($script:config, $custom)
+        $r = Invoke-InitJs @("-IncludeDdd")
+        $r.Output | Should -Not -Match "list layerBoundaries"
+        [System.IO.File]::ReadAllText($script:config) | Should -Be $custom
+    }
+
+    It "reports the tools an existing package.json lacks" {
+        $script:added.Output | Should -Not -Match "dev dependency manually"
+        $package = Join-Path $script:dir "package.json"
+        [System.IO.File]::WriteAllText($package, '{ "scripts": { "test": "vitest" }, "devDependencies": { "eslint": "^10.0.0" } }')
+        $r = Invoke-InitJs @("-IncludeDdd")
+        $r.Output | Should -Match "add the 'vitest' dev dependency"
+        $r.Output | Should -Not -Match "add the 'eslint' dev dependency"
+    }
+
+    It "accepts the stack name in any case" {
+        $dir = New-TempDir
+        try {
+            $output = & pwsh -NoProfile -File $script:ScriptPath -TargetDir $dir -ProjectName demo -Stack JS -AppType api -IncludeDdd 2>&1 | Out-String
+            $LASTEXITCODE | Should -Be 0 -Because $output
+            (Get-ChildItem $dir -Filter "CLAUDE-domain-driven-design-*.md").Name | Should -BeExactly "CLAUDE-domain-driven-design-js.md"
+        } finally {
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 Describe "Initialize-Project.ps1 -Stack js argument validation" {
     BeforeAll {
         function Invoke-Rejected([string[]] $Arguments) {
@@ -540,13 +646,6 @@ Describe "Initialize-Project.ps1 -Stack js argument validation" {
                 Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
             }
         }
-    }
-
-    It "rejects -IncludeDdd with -Stack js" {
-        $r = Invoke-Rejected @("-ProjectName", "demo", "-Stack", "js", "-IncludeDdd")
-        $r.ExitCode | Should -Not -Be 0
-        $r.Output | Should -Match "\.NET module"
-        $r.Files | Should -BeNullOrEmpty
     }
 
     It "rejects -AppType with the default .NET stack" {
