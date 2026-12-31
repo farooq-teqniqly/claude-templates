@@ -37,9 +37,15 @@ push_remote=${1:-origin}
 all_changed=""
 pushed_shas=""
 force_full_run=0
+deleted_ref=0
+pushed_ref=0
 # shellcheck disable=SC2034 # local_ref/remote_ref are part of the stdin record format but unused here
 while read -r local_ref local_sha remote_ref remote_sha; do
-	[ "$local_sha" = "$zero_sha" ] && continue
+	if [ "$local_sha" = "$zero_sha" ]; then
+		deleted_ref=1
+		continue
+	fi
+	pushed_ref=1
 	pushed_shas="$pushed_shas
 $local_sha"
 	if [ "$remote_sha" = "$zero_sha" ]; then
@@ -67,6 +73,12 @@ $local_sha"
 	all_changed="$all_changed
 $changed"
 done
+
+# A branch deletion sends no commits, so there is nothing to check.
+if [ "$deleted_ref" = 1 ] && [ "$pushed_ref" = 0 ]; then
+	printf 'branch deletion only, skipping checks\n'
+	exit 0
+fi
 
 touched_code=$(printf '%s\n' "$all_changed" | grep -E "$code_pattern") || true
 any_change=$(printf '%s\n' "$all_changed" | sed '/^$/d')

@@ -4,4 +4,5 @@ package-lock.json
 .claude/
 *.md
 .wrangler/
+.cloudflare/
 dist/

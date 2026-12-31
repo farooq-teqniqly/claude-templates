@@ -32,7 +32,7 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
 
 - Plain **vanilla JavaScript** -- no TypeScript, no JSX transpile step, no framework unless
   the project's own `CLAUDE.md` adds one. Type information goes in JSDoc.
-- Target **Node 22 or above**; use the latest JavaScript features where they improve
+- Target **Node 22 or above** (22.19.0 or above for a Cloudflare Worker); use the latest JavaScript features where they improve
   clarity. ES modules only (`"type": "module"` in `package.json`); no CommonJS.
 - `package.json` declares `engines.node` (`>=22`) and a `.nvmrc` pins the major version CI
   uses. Commit `package-lock.json` and install in CI with `npm ci`, never `npm install`.

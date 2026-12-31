@@ -33,7 +33,7 @@ pr-center, cloudfare-identity, and others).
 | `CLAUDE-baseline-js.md` | Shared vanilla JavaScript conventions (Node 22+, ES modules, Vitest, ESLint/Prettier, commits). `{{PROJECT_NAME}}` is replaced at bootstrap. Used by `-Stack js`. |
 | `CLAUDE-vanilla-js-ui.md` | Optional module: framework-free browser UI conventions (no bundler, Bootstrap from a pinned CDN with SRI, DOM-safe rendering, accessibility, testability). Added by `-Stack js` for `frontend` and `both`. |
 | `starter-js/` | JS counterpart of `starter/`: `package.json` is generated, the rest is `.editorconfig`, `.gitignore`, `.nvmrc`, ESLint/Prettier/Vitest config, `.pr_agent.toml`, `.githooks/` (Prettier + ESLint pre-commit, full-suite pre-push), `.github/` (Node CI, Dependabot), `sonar-project.properties` and `scripts/install-hooks.js`. The stack-neutral parts of `starter/` (`.claude/`, `docs/agents/`, `commit-msg` hook, `.gitattributes`, Markdown lint, PR description check) are reused, not duplicated. |
-| `js-app/` | App scaffolds for `-Stack js`: `frontend/` (static `src/web`, a dev server), `api/` (Cloudflare Worker with a health route) and `both/` (the `wrangler.jsonc` that serves `src/web` as static assets with the Worker on `/api/*`). `ddd/` is the ESLint rule for layer and bounded-context boundaries, added by `-IncludeDdd`. |
+| `js-app/` | App scaffolds for `-Stack js`: `frontend/` (static `src/web`, a dev server), `api/` (Cloudflare Worker with a health route) and `both/` (the Worker config that serves `src/web` as static assets with the Worker on `/api/*`). `ddd/` is the ESLint rule for layer and bounded-context boundaries, added by `-IncludeDdd`. |
 | `Initialize-Project.ps1` | Bootstrap script (Windows PowerShell 5.1 compatible). |
 | `Protect-MainBranch.ps1` | Protects the default branch on GitHub after the first push (see [Post-bootstrap setup](#post-bootstrap-setup)). |
 
@@ -76,7 +76,9 @@ dotnet tool restore
      `Directory.Build.props` (by design).
    - Needs the `dotnet` CLI on `PATH`; otherwise this step is skipped with a warning.
 5. Sets `git config core.hooksPath .githooks` so the Conventional Commits, CSharpier,
-   lint, and full-suite pre-push hooks fire.
+   lint, and full-suite pre-push hooks fire. The copied hooks and shell scripts are staged as
+   executable, so they also run on Linux and macOS when committed from Windows. Outside a git
+   repository the script prints the `git add --chmod=+x` command to run instead.
 
 ### Vanilla JavaScript projects
 
@@ -92,10 +94,13 @@ dotnet tool restore
   version with a Subresource Integrity hash. `jsdom` is a dev dependency used only by tests.
 - `-AppType frontend` (default): `src/web/{index.html,css,js}`, a sample module with a
   jsdom test, and `npm run dev` (a Node-built-ins static server, `scripts/serve.js`).
-- `-AppType api`: a Cloudflare Worker (`src/index.js`, `/api/health`), `wrangler.jsonc`,
-  `npm run dev` (`wrangler dev`) and `npm run build` (`wrangler deploy --dry-run`).
+- `-AppType api`: a Cloudflare Worker (`src/index.js`, `/api/health`), `cloudflare.config.ts`,
+  `npm run dev` (`cf dev`), `npm run build` (`cf build`) and `npm run deploy` (`cf deploy`).
+  Cloudflare's [`cf` CLI](https://www.npmjs.com/package/cf) is in beta, so its commands and
+  config can still change. `wrangler` stays a dev dependency because `cf` delegates to it. A
+  project that still has a Wrangler config gets no `cloudflare.config.ts`; run `npx cf migrate`.
 - `-AppType both`: the two combined in one Worker. Static files in `src/web` are served by
-  Workers assets; the Worker runs only for `/api/*`.
+  Workers assets (`wrangler.config.ts` names the directory); the Worker runs only for `/api/*`.
 - `-IncludeDdd` (any `-AppType`): copies the DDD module and its JavaScript companion and imports both.
   Also adds `scripts/eslint-layer-boundaries.js` with its tests and enables it in
   `eslint.config.js`, so `npm run lint` fails on an import that breaks the layers or crosses
@@ -106,8 +111,11 @@ dotnet tool restore
   with a letter or digit; 63 is the Cloudflare Worker name limit). The npm package and
   Worker name are its lowercase form with `.` and `_` mapped to `-`.
 - The script runs `npm install` (when it created `package.json`) so `package-lock.json`
-  exists for CI's `npm ci`; commit it. Existing projects' dependencies are never touched.
-- Requires Node.js 22 or newer on `PATH`, plus the same actionlint and ShellCheck tooling
+  exists for CI's `npm ci`; commit it. It uses npm 10, the major CI runs, through `npx` when
+  another major is installed. Existing projects' dependencies are never touched.
+- An existing `.gitignore` is kept, and any missing entries for secrets and local state
+  (`.env*`, `.dev.vars*`, `.wrangler/`, `.cloudflare/`) are appended to it.
+- Requires Node.js 22 or newer on `PATH` (22.19.0 or newer for `api` and `both`), plus the same actionlint and ShellCheck tooling
   described below. D1 bindings and a deploy workflow are project-specific and not scaffolded;
   see [cloudfare-identity](https://github.com/farooq-teqniqly/cloudfare-identity) for a
   worked example.
@@ -165,6 +173,9 @@ SonarCloud project whose key matches `SONAR_PROJECT_KEY` -- or delete the
 `sonarqube-analysis` job and drop the fork guard on the `Run tests` step so tests run for
 every PR.
 
+The first analysis of a new SonarCloud project can fail the quality gate with nothing wrong in
+the code (the gate status is `NONE`, with no conditions). Rerun the failed job once.
+
 Create the triage labels the skills use (`wontfix` exists in every new GitHub repo):
 
 ```powershell
@@ -213,7 +224,7 @@ real CSharpier, so it also needs the .NET SDK and access to NuGet to restore the
 They scaffold into temp directories and call the real dotnet CLI, so you need the .NET SDK
 version pinned in `starter/global.json` (10.0.300 or a later feature band) on `PATH`. The
 `-Stack js` tests also run `npm install`, lint, format check, tests and the Worker build in
-each scaffold, so they need Node.js 22 or newer and network access. CI runs them on Linux with
+each scaffold, so they need Node.js 22.19.0 or newer and network access. CI runs them on Linux with
 Pester 5.7.1. The `pr-review-loop` tests in `tests/Pr-Review-Loop.Tests.ps1` need `bash` and `jq`.
 
 ```powershell
