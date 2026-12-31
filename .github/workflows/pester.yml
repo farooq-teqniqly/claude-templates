@@ -9,7 +9,43 @@ permissions:
   contents: read
 
 jobs:
+  # Docs-only changes are skipped per job rather than with a trigger-level `paths`
+  # filter: a skipped job still reports a status, so a required check never hangs.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      # The API lists at most 3000 changed files, so a larger pull request counts as code.
+      code: ${{ (github.event_name != 'pull_request' || github.event.pull_request.changed_files > 3000) && 'true' || steps.filter.outputs.code }}
+    steps:
+      # Only pull requests are filtered, through the GitHub API, so no checkout is needed. A
+      # push to main runs everything.
+      #
+      # The starters, CLAUDE-*.md and README.md are Markdown the tests read, so they count as code.
+      - name: Detect build-relevant changes
+        id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            code:
+              - "**/*.ps1"
+              - "tests/**"
+              - "starter/**"
+              - "starter-js/**"
+              - "js-app/**"
+              - "CLAUDE-*.md"
+              - "README.md"
+              - ".github/workflows/**"
+              - "sonar-project.properties"
+
   pester:
+    needs: changes
+    # `!= 'false'` with `!cancelled()` runs the job when change detection itself
+    # fails; a plain `== 'true'` would skip it, and a skipped check passes.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
@@ -38,10 +74,11 @@ jobs:
         run: Invoke-Pester -Path tests -CI -Output Detailed
 
   sonarqube-analysis:
+    needs: changes
     timeout-minutes: 15
     runs-on: ubuntu-latest
     # Fork and Dependabot pull requests cannot read SONAR_TOKEN.
-    if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
