@@ -227,7 +227,9 @@ They scaffold into temp directories and call the real dotnet CLI, so you need th
 version pinned in `starter/global.json` (10.0.300 or a later feature band) on `PATH`. The
 `-Stack js` tests also run `npm install`, lint, format check, tests and the Worker build in
 each scaffold, so they need Node.js 22.19.0 or newer and network access. CI runs them on Linux with
-Pester 5.7.1. The `pr-review-loop` tests in `tests/Pr-Review-Loop.Tests.ps1` need `bash` and `jq`.
+Pester 5.7.1, and skips them on pull requests that change none of the paths filtered in
+`.github/workflows/pester.yml`. The `pr-review-loop` tests in `tests/Pr-Review-Loop.Tests.ps1` need
+`bash` and `jq`.
 
 ```powershell
 # One-time: install Pester 5 (the Windows PowerShell 5.1 built-in is Pester 3 and won't work)
