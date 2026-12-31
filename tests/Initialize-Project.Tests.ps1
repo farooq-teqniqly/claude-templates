@@ -582,20 +582,55 @@ Describe "Initialize-Project.ps1 -Stack js -IncludeDdd on an existing project" {
     }
 
     It "keeps the line endings of a CRLF config" {
-        [System.IO.File]::WriteAllText($script:config, $script:original.Replace("`n", "`r`n"))
+        [System.IO.File]::WriteAllText($script:config, ($script:original -replace "\r?\n", "`r`n"))
         $null = Invoke-InitJs @("-IncludeDdd")
         $text = [System.IO.File]::ReadAllText($script:config)
         $text | Should -Match "layerBoundaries,\r\n\];"
         $text | Should -Not -Match "(?<!\r)\n"
     }
 
-    It "leaves a config of another shape alone and reports the manual step" {
-        $custom = "export default defineConfig([]);`n"
+    It "leaves a customized config alone and reports the manual step (<Case>)" -ForEach @(
+        @{ Case = "another shape"; Prefix = ""; With = "export default defineConfig([]);`n" }
+        @{ Case = "rule only in a comment"; Prefix = "// import { layerBoundaries } from './scripts/eslint-layer-boundaries.js';`n" }
+        @{ Case = "rule imported but not listed"; Prefix = "import { layerBoundaries } from './scripts/eslint-layer-boundaries.js';`n" }
+        @{ Case = "name already taken"; Prefix = "const layerBoundaries = {};`n" }
+    ) {
+        $custom = if ($Prefix) { $Prefix + $script:original } else { $With }
         [System.IO.File]::WriteAllText($script:config, $custom)
         $r = Invoke-InitJs @("-IncludeDdd")
         $r.ExitCode | Should -Be 0 -Because $r.Output
         $r.Output | Should -Match "list layerBoundaries in the exported array manually"
         [System.IO.File]::ReadAllText($script:config) | Should -Be $custom
+    }
+
+    It "stays silent about a customized config that lists the rule" {
+        [System.IO.File]::WriteAllText($script:config, $script:original)
+        $null = Invoke-InitJs @("-IncludeDdd")
+        $custom = [System.IO.File]::ReadAllText($script:config) + "// ours`n"
+        [System.IO.File]::WriteAllText($script:config, $custom)
+        $r = Invoke-InitJs @("-IncludeDdd")
+        $r.Output | Should -Not -Match "list layerBoundaries"
+        [System.IO.File]::ReadAllText($script:config) | Should -Be $custom
+    }
+
+    It "reports the tools an existing package.json lacks" {
+        $script:added.Output | Should -Not -Match "dev dependency manually"
+        $package = Join-Path $script:dir "package.json"
+        [System.IO.File]::WriteAllText($package, '{ "scripts": { "test": "vitest" }, "devDependencies": { "eslint": "^10.0.0" } }')
+        $r = Invoke-InitJs @("-IncludeDdd")
+        $r.Output | Should -Match "add the 'vitest' dev dependency"
+        $r.Output | Should -Not -Match "add the 'eslint' dev dependency"
+    }
+
+    It "accepts the stack name in any case" {
+        $dir = New-TempDir
+        try {
+            $output = & pwsh -NoProfile -File $script:ScriptPath -TargetDir $dir -ProjectName demo -Stack JS -AppType api -IncludeDdd 2>&1 | Out-String
+            $LASTEXITCODE | Should -Be 0 -Because $output
+            (Get-ChildItem $dir -Filter "CLAUDE-domain-driven-design-*.md").Name | Should -BeExactly "CLAUDE-domain-driven-design-js.md"
+        } finally {
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
 }
 

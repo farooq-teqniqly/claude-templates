@@ -99,8 +99,8 @@ dotnet tool restore
   Also adds `scripts/eslint-layer-boundaries.js` with its tests and enables it in
   `eslint.config.js`, so `npm run lint` fails on an import that breaks the layers or crosses
   bounded contexts. It creates no context folders; the companion file describes the layout. On an
-  existing project, a config that no longer has the starter's shape is left alone and the manual
-  step is reported.
+  existing project, a config that differs from the starter's is left alone; the script reports that
+  manual step, and a missing `eslint` or `vitest` dependency.
 - `ProjectName` is a repo-style name of 1-63 characters (letters, digits, `.`, `_`, `-`; starts with a letter, ends
   with a letter or digit; 63 is the Cloudflare Worker name limit). The npm package and
   Worker name are its lowercase form with `.` and `_` mapped to `-`.

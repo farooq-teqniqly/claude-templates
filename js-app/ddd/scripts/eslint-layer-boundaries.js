@@ -2,6 +2,12 @@ import path from "node:path";
 
 const SHARED_KERNEL = "shared-kernel";
 
+// Not ESLint's cwd, which is a parent folder when an editor or a workspace runs ESLint from there.
+const PROJECT_ROOT = path.resolve(import.meta.dirname, "..");
+
+// The browser loads src/web from the site root, so "/js/a.js" there is src/web/js/a.js.
+const WEB_ROOT = path.join(PROJECT_ROOT, "src", "web");
+
 // Layers each layer may import from, within its own bounded context.
 const ALLOWED_LAYERS = {
   domain: ["domain"],
@@ -13,12 +19,11 @@ const ALLOWED_LAYERS = {
  * Finds the bounded context and layer a file belongs to: the first folder under src/ named
  * after a layer (or shared-kernel) is the layer, and everything above it is the context.
  *
- * @param {string} cwd The project root.
  * @param {string} file Absolute path of the file.
  * @returns {{ context: string, layer: string } | undefined} Undefined for a file in no layer.
  */
-function locate(cwd, file) {
-  const folders = path.relative(cwd, file).split(path.sep).slice(0, -1);
+function locate(file) {
+  const folders = path.relative(PROJECT_ROOT, file).split(path.sep).slice(0, -1);
   if (folders[0] !== "src") {
     return undefined;
   }
@@ -29,7 +34,35 @@ function locate(cwd, file) {
 }
 
 /**
- * Decides whether a layered file may import a module by relative path.
+ * Resolves a specifier that names a file of this project.
+ *
+ * @param {string} importer Absolute path of the importing file.
+ * @param {string} specifier The specifier as written.
+ * @returns {string | undefined} Absolute path, or undefined for a package or another URL.
+ */
+function resolveLocal(importer, specifier) {
+  if (/^\.\.?(\/|$)/.test(specifier)) {
+    return path.resolve(path.dirname(importer), specifier);
+  }
+  const isWebFile = importer.startsWith(WEB_ROOT + path.sep);
+  return isWebFile && /^\/(?!\/)/.test(specifier) ? path.join(WEB_ROOT, specifier) : undefined;
+}
+
+/**
+ * Reads the specifier of an import or export.
+ *
+ * @param {object | null | undefined} source The node's source.
+ * @returns {string | undefined} Undefined when there is none or it is computed at run time.
+ */
+function readSpecifier(source) {
+  if (source?.type === "TemplateLiteral" && source.expressions.length === 0) {
+    return source.quasis[0].value.cooked;
+  }
+  return typeof source?.value === "string" ? source.value : undefined;
+}
+
+/**
+ * Decides whether a layered file may import another file of this project.
  *
  * @param {{ context: string, layer: string }} from The importing file's location.
  * @param {{ context: string, layer: string } | undefined} to The imported file's location.
@@ -67,23 +100,21 @@ const rule = {
     },
   },
   create(context) {
-    const from = locate(context.cwd, context.filename);
+    const from = locate(context.filename);
     if (!from) {
       return {};
     }
 
     const check = ({ source }) => {
-      // Absent on `export const x`; not a string on `import(variable)`.
-      const specifier = source?.value;
-      if (typeof specifier !== "string") {
+      const specifier = readSpecifier(source);
+      if (specifier === undefined) {
         return;
       }
-      const isRelative = /^\.\.?(\/|$)/.test(specifier);
-      if (!isRelative && from.layer !== "domain") {
+      const target = resolveLocal(context.filename, specifier);
+      if (!target && from.layer !== "domain") {
         return;
       }
-      const target = path.resolve(path.dirname(context.filename), specifier);
-      const messageId = isRelative ? findViolation(from, locate(context.cwd, target)) : "package";
+      const messageId = target ? findViolation(from, locate(target)) : "package";
       if (messageId) {
         context.report({ node: source, messageId, data: { specifier, layer: from.layer } });
       }

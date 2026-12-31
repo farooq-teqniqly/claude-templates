@@ -13,7 +13,8 @@ src/shared-kernel/             technical building blocks, never domain concepts
 src/index.js                   composition root: the only place that wires contexts together
 ```
 
-Browser code uses the same folders under `src/web/js/`.
+Browser code uses the same folders under `src/web/js/`. The layer names and `shared-kernel` are reserved: the
+lint rule reads the first folder with one of them as the layer, so never name a context after one.
 
 `npm run lint` enforces the boundaries (`scripts/eslint-layer-boundaries.js`):
 

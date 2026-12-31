@@ -75,6 +75,9 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+# ValidateSet ignores case, but $Stack also names a file to copy.
+$Stack = $Stack.ToLowerInvariant()
+
 # .NET: the name becomes the assembly and namespace prefix (<Name>.Domain), the .slnx filename
 # and part of the SonarCloud project key, so it must be a valid .NET identifier path.
 # JS: it becomes the npm package and Worker name (lowercased, '.' and '_' mapped to '-') and
@@ -434,23 +437,26 @@ function Invoke-Npm {
     }
 }
 
-# Enables the layer-boundaries rule in the target's eslint.config.js, which is copied verbatim
-# and never overwritten. Idempotent, and it also works when the file pre-existed, as long as it
-# still has the starter's shape; otherwise the manual step is reported.
+# Enables the layer-boundaries rule in the target's eslint.config.js. Edits only a file that
+# still has the starter's text (in either line ending): anything else is the project's own, and
+# guessing at its structure could break it, so the manual step is reported instead.
 function Add-LayerBoundariesConfig {
     $path = Join-Path $TargetDir "eslint.config.js"
     $import = 'import { layerBoundaries } from "./scripts/eslint-layer-boundaries.js";'
     $text = [System.IO.File]::ReadAllText($path)
-    if ($text.Contains("eslint-layer-boundaries")) { return }
+    $isImported = $text -match '(?m)^import .*eslint-layer-boundaries'
+    $isListed = $text -match '(?m)^(?!\s*(//|/?\*|import\b)).*\blayerBoundaries\b'
+    if ($isImported -and $isListed) { return }
 
-    $match = [regex]::Match($text, '(?s)\A(?<imports>(?:import [^\r\n]*;\r?\n)+)(?<body>.*\r?\nexport default \[.*,)(?<eol>\r?\n)\];\s*\z')
-    if (-not $match.Success) {
+    $starterText = [System.IO.File]::ReadAllText((Join-Path $templateRoot "starter-js/eslint.config.js")).Replace("`r`n", "`n")
+    if ($text.Replace("`r`n", "`n") -cne $starterText) {
         $script:skipped += "$path (add '$import' and list layerBoundaries in the exported array manually)"
         return
     }
-    $eol = $match.Groups["eol"].Value
-    $text = $match.Groups["imports"].Value + $import + $eol + $match.Groups["body"].Value + $eol + "  layerBoundaries," + $eol + "];" + $eol
-    [System.IO.File]::WriteAllText($path, $text, (New-Object System.Text.UTF8Encoding($false)))
+    $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $lastImport = 'import globals from "globals";' + "`n"
+    $edited = $starterText.Replace($lastImport, "$lastImport$import`n") -replace '\n\];\n\z', "`n  layerBoundaries,`n];`n"
+    [System.IO.File]::WriteAllText($path, $edited.Replace("`n", $eol), (New-Object System.Text.UTF8Encoding($false)))
 }
 
 # Writes package.json as the exact text Prettier emits, so a fresh scaffold passes
@@ -555,6 +561,13 @@ if ($Stack -eq "js") {
         Copy-IfAbsent -Source (Join-Path $templateRoot "CLAUDE-vanilla-js-ui.md") -Destination (Join-Path $TargetDir "CLAUDE-vanilla-js-ui.md")
     }
     New-PackageJson
+    if ($IncludeDdd) {
+        $packageJson = Join-Path $TargetDir "package.json"
+        $packageText = [System.IO.File]::ReadAllText($packageJson)
+        foreach ($tool in "eslint", "vitest" | Where-Object { $packageText -notmatch "`"$_`"\s*:\s*`"[\^~<>=]*\d" }) {
+            $skipped += "$packageJson (add the '$tool' dev dependency manually; the DDD lint rule and its tests need it)"
+        }
+    }
 
     # Generates package-lock.json, which CI's `npm ci` requires, and installs the hooks via the
     # prepare script. Runs for a package.json this run created, or when no lockfile exists yet
