@@ -17,7 +17,8 @@ jobs:
     permissions:
       pull-requests: read
     outputs:
-      code: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.code }}
+      # The API lists at most 3000 changed files, so a larger pull request counts as code.
+      code: ${{ (github.event_name != 'pull_request' || github.event.pull_request.changed_files > 3000) && 'true' || steps.filter.outputs.code }}
     steps:
       # Only pull requests are filtered, through the GitHub API, so no checkout is needed. A
       # push to main runs everything.
