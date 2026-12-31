@@ -297,24 +297,24 @@ BeforeDiscovery {
         @{
             AppType = "frontend"; Flags = @()
             Present = @("src/web/index.html", "src/web/js/main.js", "scripts/serve.js", "CLAUDE-vanilla-js-ui.md")
-            Absent = @("src/index.js", "wrangler.jsonc", "CLAUDE-domain-driven-design.md", "scripts/eslint-layer-boundaries.js")
+            Absent = @("src/index.js", "cloudflare.config.ts", "CLAUDE-domain-driven-design.md", "scripts/eslint-layer-boundaries.js")
             Deps = @("jsdom")
-            NoDeps = @("wrangler")
+            NoDeps = @("wrangler", "cf")
             Build = $false
         }
         @{
             AppType = "api"; Flags = @()
-            Present = @("src/index.js", "src/health/health-handler.js", "wrangler.jsonc")
-            Absent = @("src/web", "scripts/serve.js", "CLAUDE-vanilla-js-ui.md")
-            Deps = @("wrangler")
+            Present = @("src/index.js", "src/health/health-handler.js", "cloudflare.config.ts")
+            Absent = @("src/web", "scripts/serve.js", "CLAUDE-vanilla-js-ui.md", "wrangler.config.ts", "wrangler.jsonc")
+            Deps = @("wrangler", "cf")
             NoDeps = @("jsdom")
             Build = $true
         }
         @{
             AppType = "both"; Flags = @()
-            Present = @("src/index.js", "src/web/index.html", "wrangler.jsonc", "CLAUDE-vanilla-js-ui.md")
+            Present = @("src/index.js", "src/web/index.html", "cloudflare.config.ts", "wrangler.config.ts", "CLAUDE-vanilla-js-ui.md")
             Absent = @("scripts/serve.js")
-            Deps = @("wrangler", "jsdom")
+            Deps = @("wrangler", "cf", "jsdom")
             NoDeps = @()
             Build = $true
         }
@@ -325,7 +325,7 @@ BeforeDiscovery {
                 "scripts/eslint-layer-boundaries.js", "tests/scripts/eslint-layer-boundaries.test.js"
             )
             Absent = @("CLAUDE-domain-driven-design-dotnet.md")
-            Deps = @("wrangler", "jsdom")
+            Deps = @("wrangler", "cf", "jsdom")
             NoDeps = @()
             Build = $true
         }
@@ -341,9 +341,12 @@ Describe "Initialize-Project.ps1 -Stack js -AppType <AppType> <Flags>" -ForEach 
         }
         # Runs an npm script in the scaffold; returns exit code and output.
         function Invoke-NpmScript([string] $Dir, [string[]] $Arguments) {
+            Invoke-Tool $Dir "npm" $Arguments
+        }
+        function Invoke-Tool([string] $Dir, [string] $Command, [string[]] $Arguments) {
             Push-Location $Dir
             try {
-                $output = & npm @Arguments 2>&1 | Out-String
+                $output = & $Command @Arguments 2>&1 | Out-String
                 [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
             } finally {
                 Pop-Location
@@ -379,8 +382,8 @@ Describe "Initialize-Project.ps1 -Stack js -AppType <AppType> <Flags>" -ForEach 
 
     It "names the package and Worker in lowercase with dashes" {
         $script:package.name | Should -Be "my-demo-app"
-        if (Test-Path (Join-Path $script:dir "wrangler.jsonc")) {
-            (Get-Content (Join-Path $script:dir "wrangler.jsonc") -Raw) | Should -Match '"name": "my-demo-app"'
+        if (Test-Path (Join-Path $script:dir "cloudflare.config.ts")) {
+            (Get-Content (Join-Path $script:dir "cloudflare.config.ts") -Raw) | Should -Match 'name: "my-demo-app"'
         }
     }
 
@@ -397,6 +400,16 @@ Describe "Initialize-Project.ps1 -Stack js -AppType <AppType> <Flags>" -ForEach 
             Where-Object { $_.FullName -notmatch '[\\/](node_modules|\.git)[\\/]' } |
             Select-String -Pattern '\{\{(PROJECT|PACKAGE)_NAME\}\}' -List
         $hits | Should -BeNullOrEmpty
+    }
+
+    It "requires the Node version and ws release that Worker tooling needs" -Skip:(-not $Build) {
+        $script:package.engines.node | Should -Be ">=22.19.0"
+        $script:package.overrides.ws | Should -Be "^8.23.4"
+    }
+
+    It "writes a lockfile that npm 10, the CI major, accepts" {
+        $r = Invoke-Tool $script:dir "npx" @("--yes", "npm@10", "ci", "--dry-run", "--ignore-scripts")
+        $r.ExitCode | Should -Be 0 -Because $r.Output
     }
 
     It "installs dependencies and writes a lockfile" {
@@ -427,8 +440,8 @@ Describe "Initialize-Project.ps1 -Stack js -AppType <AppType> <Flags>" -ForEach 
 
 Describe "Initialize-Project.ps1 -Stack js scaffold behaviours" {
     BeforeAll {
-        function Invoke-InitJs([string] $Dir) {
-            $initArgs = @("-NoProfile", "-File", $script:ScriptPath, "-TargetDir", $Dir, "-ProjectName", "demo", "-Stack", "js", "-AppType", "frontend")
+        function Invoke-InitJs([string] $Dir, [string[]] $Extra = @("-AppType", "frontend")) {
+            $initArgs = @("-NoProfile", "-File", $script:ScriptPath, "-TargetDir", $Dir, "-ProjectName", "demo", "-Stack", "js") + $Extra
             $output = & pwsh @initArgs 2>&1 | Out-String
             [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
         }
@@ -494,6 +507,110 @@ Describe "Initialize-Project.ps1 -Stack js scaffold behaviours" {
         }
     }
 
+    It "adds the missing secret entries to an existing .gitignore, once" {
+        $dir = New-TempDir
+        try {
+            Set-Content (Join-Path $dir ".gitignore") "node_modules/`n.env`n!.env.example" -NoNewline
+            $first = Invoke-InitJs $dir
+            $first.ExitCode | Should -Be 0 -Because $first.Output
+            (Invoke-InitJs $dir).ExitCode | Should -Be 0
+            $lines = @(Get-Content (Join-Path $dir ".gitignore"))
+            $lines[-3..-1] | Should -Be @("node_modules/", ".env", "!.env.example")
+            # Changed, so not also listed under the skipped files.
+            @([regex]::Matches($first.Output, '\.gitignore')).Count | Should -Be 1 -Because $first.Output
+            foreach ($entry in ".env.*", ".dev.vars", ".dev.vars.*", "!.dev.vars.example", ".wrangler/", ".cloudflare/") {
+                @($lines -ceq $entry).Count | Should -Be 1 -Because $entry
+            }
+            # The negation comes after the added .env.*, which would otherwise ignore the example file.
+            [array]::LastIndexOf($lines, "!.env.example") | Should -BeGreaterThan ([array]::IndexOf($lines, ".env.*"))
+        } finally {
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It "keeps the project's own .gitignore negations in effect" {
+        $dir = New-TempDir
+        try {
+            & git -C $dir init -q
+            Set-Content (Join-Path $dir ".gitignore") "node_modules/`n.env*`n!.env.example`n!.env.sample"
+            (Invoke-InitJs $dir).ExitCode | Should -Be 0
+            foreach ($name in ".env.sample", ".env.example") {
+                & git -C $dir check-ignore -q -- $name
+                $LASTEXITCODE | Should -Be 1 -Because "$name must stay trackable"
+            }
+            & git -C $dir check-ignore -q -- .env.local
+            $LASTEXITCODE | Should -Be 0
+        } finally {
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It "keeps the bytes of an existing .gitignore and drops its BOM" {
+        $dir = New-TempDir
+        try {
+            $path = Join-Path $dir ".gitignore"
+            # A BOM, then a Latin-1 e-acute, which is not valid UTF-8.
+            $own = [byte[]](0x63, 0x61, 0x66, 0xE9, 0x0A)
+            [System.IO.File]::WriteAllBytes($path, [byte[]](0xEF, 0xBB, 0xBF) + $own)
+            $r = Invoke-InitJs $dir
+            $r.ExitCode | Should -Be 0 -Because $r.Output
+            $after = [System.IO.File]::ReadAllBytes($path)
+            $after[0] | Should -Be ([byte][char]'#')
+            $after[-$own.Length..-1] | Should -Be $own
+            @($after | Where-Object { $_ -eq 0xEF }).Count | Should -Be 0
+        } finally {
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It "stages the other files when a copied hook or script is ignored" {
+        $dir = New-TempDir
+        try {
+            & git -C $dir init -q
+            Set-Content (Join-Path $dir ".gitignore") ".claude/"
+            $r = Invoke-InitJs $dir
+            $r.ExitCode | Should -Be 0 -Because $r.Output
+            $r.Output | Should -Match "Not staged, ignored by \.gitignore"
+            $r.Output | Should -Not -Match "Before the first commit"
+            $staged = @(& git -C $dir ls-files -s -- .githooks)
+            $staged.Count | Should -Be 3
+            $staged | ForEach-Object { $_ | Should -Match '^100755 ' }
+        } finally {
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It "stages the copied hooks as executable" {
+        $dir = New-TempDir
+        try {
+            & git -C $dir init -q
+            $r = Invoke-InitJs $dir
+            $r.ExitCode | Should -Be 0 -Because $r.Output
+            $staged = @(& git -C $dir ls-files -s -- .githooks)
+            $staged.Count | Should -Be 3
+            $staged | ForEach-Object { $_ | Should -Match '^100755 ' }
+        } finally {
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It "leaves a Wrangler-configured Worker without a second config" {
+        $dir = New-TempDir
+        try {
+            Set-Content (Join-Path $dir "wrangler.jsonc") "{}"
+            # A lockfile of its own keeps the script from installing anything.
+            Set-Content (Join-Path $dir "package.json") "{}"
+            Set-Content (Join-Path $dir "package-lock.json") "{}"
+            $r = Invoke-InitJs $dir @("-AppType", "both")
+            $r.ExitCode | Should -Be 0 -Because $r.Output
+            $r.Output | Should -Match "npx cf migrate"
+            (Join-Path $dir "cloudflare.config.ts") | Should -Not -Exist
+            (Join-Path $dir "wrangler.config.ts") | Should -Not -Exist
+        } finally {
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
     Context "pre-commit hook" {
         BeforeAll {
             & git -C $script:dir init -q
@@ -516,6 +633,14 @@ Describe "Initialize-Project.ps1 -Stack js scaffold behaviours" {
             $r = Invoke-Hook
             $r.ExitCode | Should -Be 0 -Because $r.Output
             (Get-Content (Join-Path $script:dir "wrangler.jsonc") -Raw) | Should -Match '"a": 1,'
+        }
+
+        It "formats a staged .ts file" {
+            Set-Content (Join-Path $script:dir "extra.config.ts") 'export default {a:1}' -NoNewline
+            & git -C $script:dir add -- extra.config.ts
+            $r = Invoke-Hook
+            $r.ExitCode | Should -Be 0 -Because $r.Output
+            (Get-Content (Join-Path $script:dir "extra.config.ts") -Raw) | Should -Match 'a: 1'
         }
 
         It "does not block a commit on a partially staged Markdown file" {
@@ -634,6 +759,63 @@ Describe "Initialize-Project.ps1 -Stack js -IncludeDdd on an existing project" {
     }
 }
 
+Describe "Initialize-Project.ps1 -Stack js with stubbed node and npm" {
+    BeforeAll {
+        # Puts stub node, npm and npx first on PATH; npm and npx log how they were called.
+        function Invoke-WithStubs([string] $NodeVersion, [string] $NpmVersion, [string] $AppType) {
+            $root = New-TempDir
+            $bin = Join-Path $root "bin"
+            $target = Join-Path $root "target"
+            New-Item -ItemType Directory -Path $bin, $target | Out-Null
+            $log = Join-Path $bin "calls.log"
+            $versions = @{ node = "v$NodeVersion"; npm = $NpmVersion; npx = $NpmVersion }
+            foreach ($tool in $versions.Keys) {
+                if ($IsWindows) {
+                    Set-Content (Join-Path $bin "$tool.cmd") @(
+                        "@echo off"
+                        "if `"%~1`"==`"--version`" (echo $($versions[$tool])) else (echo $tool %*>>`"%~dp0calls.log`")"
+                    )
+                } else {
+                    $stub = Join-Path $bin $tool
+                    [System.IO.File]::WriteAllText($stub,
+                        "#!/bin/sh`nif [ `"`$1`" = --version ]; then echo $($versions[$tool]); else echo `"$tool `$*`" >>'$log'; fi`n")
+                    & chmod +x $stub
+                }
+            }
+            $path = $env:PATH
+            try {
+                $env:PATH = $bin + [System.IO.Path]::PathSeparator + $path
+                $output = & pwsh -NoProfile -File $script:ScriptPath -TargetDir $target -ProjectName demo -Stack js -AppType $AppType 2>&1 | Out-String
+                $code = $LASTEXITCODE
+            } finally {
+                $env:PATH = $path
+            }
+            $calls = @(if (Test-Path $log) { Get-Content $log | ForEach-Object Trim })
+            Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+            [pscustomobject]@{ ExitCode = $code; Output = $output; Calls = $calls }
+        }
+    }
+
+    It "installs with <Expected> when npm is <Npm>" -ForEach @(
+        @{ Npm = "10.9.4"; Expected = "npm install --no-fund" }
+        @{ Npm = "11.6.0"; Expected = "npx --yes npm@10 install --no-fund" }
+    ) {
+        $r = Invoke-WithStubs "22.19.0" $Npm "frontend"
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $r.Calls | Should -Be @($Expected)
+    }
+
+    It "warns about Node <Node> for -AppType <AppType>: <Warns>" -ForEach @(
+        @{ Node = "22.18.0"; AppType = "api"; Warns = $true }
+        @{ Node = "22.19.0"; AppType = "api"; Warns = $false }
+        @{ Node = "22.18.0"; AppType = "frontend"; Warns = $false }
+    ) {
+        $r = Invoke-WithStubs $Node "10.9.4" $AppType
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        ($r.Output -match "is too old") | Should -Be $Warns -Because $r.Output
+    }
+}
+
 Describe "Initialize-Project.ps1 -Stack js argument validation" {
     BeforeAll {
         function Invoke-Rejected([string[]] $Arguments) {
@@ -672,7 +854,7 @@ Describe "Initialize-Project.ps1 -Stack js argument validation" {
         try {
             $null = & pwsh -NoProfile -File $script:ScriptPath -TargetDir $dir -ProjectName $Name -Stack js -AppType api 2>&1
             $LASTEXITCODE | Should -Be 0
-            (Get-Content (Join-Path $dir "wrangler.jsonc") -Raw) | Should -Match "`"name`": `"$Name`""
+            (Get-Content (Join-Path $dir "cloudflare.config.ts") -Raw) | Should -Match "name: `"$Name`""
         } finally {
             Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
         }

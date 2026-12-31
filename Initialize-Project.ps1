@@ -22,12 +22,14 @@
 .PARAMETER Stack
     "dotnet" (default) or "js". "js" copies the stack-neutral starter files plus starter-js/
     (package.json, ESLint, Prettier, Vitest, Node hooks and CI), the JS baseline, and the
-    app scaffold chosen by -AppType, then runs `npm install` to create package-lock.json.
+    app scaffold chosen by -AppType, then runs `npm install` to create package-lock.json
+    (with npm 10, the major CI uses, fetched through npx when another major is installed).
 
 .PARAMETER AppType
     Only with -Stack js. "frontend" (default): static vanilla JS under src/web, Bootstrap from a
     CDN, no framework or bundler. "api": a Cloudflare Worker under src. "both": one Worker that
-    serves src/web as static assets and handles /api/*.
+    serves src/web as static assets and handles /api/*. Workers are configured in
+    cloudflare.config.ts, run with the cf CLI, and need Node.js 22.19.0 or newer.
 
 .PARAMETER IncludeDdd
     Also copy CLAUDE-domain-driven-design.md and its companion for the stack
@@ -422,19 +424,89 @@ $jsIncludeUi = ($Stack -eq "js") -and ($AppType -ne "api")
 $createdPackageJson = $false
 
 function Invoke-Npm {
-    param([string[]] $Arguments)
+    param([string[]] $Arguments, [string] $Command = "npm")
     # npm writes routine warnings to stderr; under "Stop", Windows PowerShell 5.1 turns each merged
     # stderr line into a terminating error, so success is judged by the exit code alone.
     $previous = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
-        $output = & npm @Arguments 2>&1
+        $output = & $Command @Arguments 2>&1
     } finally {
         $ErrorActionPreference = $previous
     }
     if ($LASTEXITCODE -ne 0) {
-        throw "npm $($Arguments -join ' ') failed (exit $LASTEXITCODE):`n$($output -join "`n")"
+        throw "$Command $($Arguments -join ' ') failed (exit $LASTEXITCODE):`n$($output -join "`n")"
     }
+}
+
+# Creates package-lock.json with the npm major that CI uses: .nvmrc selects Node 22, which ships
+# npm 10, and `npm ci` there can reject a lockfile written by a newer major.
+function Install-Dependencies {
+    $major = "$(& npm --version)".Split(".")[0]
+    if ($major -eq "10") {
+        Invoke-Npm @("install", "--no-fund")
+    } else {
+        Invoke-Npm -Command "npx" @("--yes", "npm@10", "install", "--no-fund")
+    }
+}
+
+# A .gitignore that already exists is kept, but it may not cover the files that hold secrets
+# (the GitHub Node template has no .dev.vars entry), so the missing ones are added. They go at
+# the top: git lets a later rule win, so the project's own rules and negations still apply.
+function Add-GitignoreEntries {
+    $path = Join-Path $TargetDir ".gitignore"
+    # Latin-1 maps each byte to one character, so the project's own lines are written back exactly
+    # as they were, whatever their encoding. git skips a BOM only at the start, so it is dropped.
+    $bytes = [System.Text.Encoding]::GetEncoding(28591)
+    $text = $bytes.GetString([System.IO.File]::ReadAllBytes($path))
+    $bom = $bytes.GetString([byte[]](0xEF, 0xBB, 0xBF))
+    if ($text.StartsWith($bom, [System.StringComparison]::Ordinal)) { $text = $text.Substring($bom.Length) }
+    $present = @($text -split "`n" | ForEach-Object { $_.Trim() })
+    $groups = @(
+        @(".env", ".env.*", "!.env.example"),
+        @(".dev.vars", ".dev.vars.*", "!.dev.vars.example"),
+        @(".wrangler/"),
+        @(".cloudflare/")
+    )
+    $added = @()
+    foreach ($group in $groups) {
+        $missing = @($group | Where-Object { $present -cnotcontains $_ })
+        # A negation alone adds nothing: above the project's own ignore rule it has no effect.
+        if (-not ($missing | Where-Object { -not $_.StartsWith("!") })) { continue }
+        $added += $missing
+    }
+    if ($added.Count -eq 0) { return }
+    $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $block = (@("# Secrets and local state") + $added) -join $eol
+    [System.IO.File]::WriteAllText($path, "$block$eol$eol$text", $bytes)
+    # The starter copy reported this file as skipped; it has now been changed.
+    $script:skipped = @($script:skipped | Where-Object { $_ -ne $path })
+    $script:copied += "$path (added $($added -join ', '))"
+}
+
+# Git records a file committed from Windows as 100644, and does not run such a hook on Linux or
+# macOS. Stage the copied hooks and shell scripts with the executable bit, or say how to.
+function Set-ExecutableBit {
+    $files = @($script:copied | Where-Object { $_ -match '[\\/]\.githooks[\\/][^\\/]+$|\.sh$' })
+    if ($files.Count -eq 0) { return }
+    # The working tree bit matters where the file system has one.
+    if ([System.IO.Path]::DirectorySeparatorChar -eq "/") { & chmod +x @files }
+    $relative = @($files | ForEach-Object { $_.Substring($TargetDir.Length).TrimStart("\", "/").Replace("\", "/") })
+    if (Test-Path (Join-Path $TargetDir ".git")) {
+        # `git add` fails on an ignored path, so those are left out and reported on their own.
+        $ignored = @(& git -C $TargetDir check-ignore -- @relative)
+        if ($ignored.Count -gt 0) {
+            Write-Warning "Not staged, ignored by .gitignore: $($ignored -join ', ')"
+            $relative = @($relative | Where-Object { $ignored -cnotcontains $_ })
+            if ($relative.Count -eq 0) { return }
+        }
+        & git -C $TargetDir add --chmod=+x -- @relative
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "Staged as executable: $($relative -join ', ')"
+            return
+        }
+    }
+    Write-Warning "Before the first commit, run: git add --chmod=+x -- $($relative -join ' ')"
 }
 
 # Enables the layer-boundaries rule in the target's eslint.config.js. Edits only a file that
@@ -478,8 +550,9 @@ function New-PackageJson {
         "format" = "prettier --write ."
         "format:check" = "prettier --check ."
     }
-    if ($hasApi) { $scripts["build"] = "wrangler deploy --dry-run --outdir dist" }
-    $scripts["dev"] = if ($hasApi) { "wrangler dev" } else { "node scripts/serve.js" }
+    if ($hasApi) { $scripts["build"] = "cf build" }
+    $scripts["dev"] = if ($hasApi) { "cf dev" } else { "node scripts/serve.js" }
+    if ($hasApi) { $scripts["deploy"] = "cf deploy" }
 
     $devDependencies = @{
         "@eslint/js" = "^10.0.1"
@@ -490,23 +563,32 @@ function New-PackageJson {
         "vitest" = "^5.0.5"
     }
     if ($hasUi) { $devDependencies["jsdom"] = "^27.4.0" }
-    if ($hasApi) { $devDependencies["wrangler"] = "^4.153.0" }
+    # cf delegates build and dev to wrangler, so both are needed.
+    if ($hasApi) {
+        $devDependencies["cf"] = "^1.4.0"
+        $devDependencies["wrangler"] = "^4.153.0"
+    }
+    $nodeRange = if ($hasApi) { ">=22.19.0" } else { ">=22" }
+    # miniflare (through wrangler and cf) pins a ws release with high-severity advisories.
+    $overrides = if ($hasApi) { ",`n  `"overrides`": {`n    `"ws`": `"^8.23.4`"`n  }" } else { "" }
 
     $scriptLines = ($scripts.Keys | ForEach-Object { "    `"$_`": `"$($scripts[$_])`"" }) -join ",`n"
     $depLines = ($devDependencies.Keys | Sort-Object | ForEach-Object { "    `"$_`": `"$($devDependencies[$_])`"" }) -join ",`n"
     $json = "{`n  `"name`": `"$PackageName`",`n  `"version`": `"0.0.0`",`n  `"private`": true,`n  `"type`": `"module`",`n" +
-        "  `"engines`": {`n    `"node`": `">=22`"`n  },`n" +
+        "  `"engines`": {`n    `"node`": `"$nodeRange`"`n  },`n" +
         "  `"scripts`": {`n$scriptLines`n  },`n" +
-        "  `"devDependencies`": {`n$depLines`n  }`n}`n"
+        "  `"devDependencies`": {`n$depLines`n  }$overrides`n}`n"
     [System.IO.File]::WriteAllText($path, $json, (New-Object System.Text.UTF8Encoding($false)))
     $script:copied += $path
     $script:createdPackageJson = $true
 }
 
 # 1. Starter files (build props, hooks, editorconfig, .claude payload).
+$hadGitignore = Test-Path (Join-Path $TargetDir ".gitignore")
 if ($Stack -eq "js") {
     Copy-Tree -SourceRoot $starter -Include $sharedStarterPattern
     Copy-Tree -SourceRoot (Join-Path $templateRoot "starter-js")
+    if ($hadGitignore) { Add-GitignoreEntries }
 } else {
     Copy-Tree -SourceRoot $starter
 }
@@ -546,16 +628,25 @@ if ($IncludeDdd) {
 # 3a. Plain JS app: browser front-end, Cloudflare Worker API, or both.
 if ($Stack -eq "js") {
     $appRoot = Join-Path $templateRoot "js-app"
+    # A Worker that is still configured through Wrangler must not get a second, competing config.
+    $workerConfigs = @("cloudflare.config.ts", "wrangler.config.ts")
+    $legacyConfig = @("wrangler.jsonc", "wrangler.json", "wrangler.toml") |
+        Where-Object { Test-Path (Join-Path $TargetDir $_) } | Select-Object -First 1
+    $excluded = @()
+    if ($AppType -ne "frontend" -and $legacyConfig) {
+        $excluded = $workerConfigs
+        $skipped += "cloudflare.config.ts ($legacyConfig exists; run 'npx cf migrate' to convert it)"
+    }
     if ($AppType -eq "frontend") {
         Copy-Tree -SourceRoot (Join-Path $appRoot "frontend")
     } elseif ($AppType -eq "api") {
-        Copy-Tree -SourceRoot (Join-Path $appRoot "api")
+        Copy-Tree -SourceRoot (Join-Path $appRoot "api") -Exclude $excluded
     } else {
         # One Worker serves src/web as static assets and handles /api/*, so the dev server
-        # script is redundant and the wrangler.jsonc is the asset-serving variant.
+        # script is redundant and the Worker config is the asset-serving variant.
         Copy-Tree -SourceRoot (Join-Path $appRoot "frontend") -Exclude @("scripts/serve.js")
-        Copy-Tree -SourceRoot (Join-Path $appRoot "api") -Exclude @("wrangler.jsonc")
-        Copy-Tree -SourceRoot (Join-Path $appRoot "both")
+        Copy-Tree -SourceRoot (Join-Path $appRoot "api") -Exclude @("cloudflare.config.ts")
+        Copy-Tree -SourceRoot (Join-Path $appRoot "both") -Exclude $excluded
     }
     if ($jsIncludeUi) {
         Copy-IfAbsent -Source (Join-Path $templateRoot "CLAUDE-vanilla-js-ui.md") -Destination (Join-Path $TargetDir "CLAUDE-vanilla-js-ui.md")
@@ -573,6 +664,13 @@ if ($Stack -eq "js") {
     # prepare script. Runs for a package.json this run created, or when no lockfile exists yet
     # (a previous npm install failed), so a failed install is retried; a project that already
     # has any lockfile never gets its dependencies touched.
+    if ($AppType -ne "frontend" -and (Get-Command node -ErrorAction SilentlyContinue)) {
+        $nodeVersion = "$(& node --version)".TrimStart("v").Split("-")[0]
+        if ([version]$nodeVersion -lt [version]"22.19.0") {
+            Write-Warning "Node.js $nodeVersion is too old: Worker projects need 22.19.0 or newer to build and run."
+        }
+    }
+
     $hasLockfile = @("package-lock.json", "yarn.lock", "pnpm-lock.yaml") | Where-Object { Test-Path (Join-Path $TargetDir $_) }
     if ($createdPackageJson -or -not $hasLockfile) {
         if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
@@ -581,7 +679,7 @@ if ($Stack -eq "js") {
         } else {
             Push-Location $TargetDir
             try {
-                Invoke-Npm @("install", "--no-fund")
+                Install-Dependencies
             } finally {
                 Pop-Location
             }
@@ -715,6 +813,7 @@ if (Test-Path (Join-Path $TargetDir ".git")) {
     & git -C $TargetDir config core.hooksPath .githooks
     Write-Host "git core.hooksPath set to .githooks"
 }
+Set-ExecutableBit
 
 Write-Host ""
 Write-Host "Copied $($copied.Count) file(s):" -ForegroundColor Green

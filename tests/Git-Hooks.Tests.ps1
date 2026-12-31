@@ -294,6 +294,37 @@ Describe "pre-push hook: starter (.NET)" {
     }
 }
 
+Describe "pre-push hook: a branch deletion (<Name>)" -ForEach @(
+    @{ Name = "starter"; Hook = "starter/.githooks/pre-push" }
+    @{ Name = "starter-js"; Hook = "starter-js/.githooks/pre-push" }
+) {
+    BeforeAll {
+        $script:dir = New-HookRepo $Hook
+        $script:zero = "0" * 40
+        # New-HookRepo installs the hook as pre-commit; this one runs under its own name.
+        Move-Item (Join-Path $script:dir ".git/test-hooks/pre-commit") (Join-Path $script:dir ".git/test-hooks/pre-push")
+        & git -C $script:dir commit -q --allow-empty --no-verify -m "test: one"
+    }
+    AfterAll { Remove-Item $script:dir -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It "runs no checks when every ref is a deletion" {
+        Push-Location $script:dir
+        try {
+            $refs = "(delete) $script:zero refs/heads/a $('a' * 40)`n(delete) $script:zero refs/heads/b $('b' * 40)`n"
+            # From a file: a PowerShell pipe would add a CRLF line that git never sends.
+            Write-Lf (Join-Path $script:dir ".git/refs-in") $refs
+            $output = & sh -c 'sh .git/test-hooks/pre-push origin < .git/refs-in' 2>&1 | Out-String
+            $code = $LASTEXITCODE
+        } finally {
+            Pop-Location
+        }
+
+        $code | Should -Be 0 -Because $output
+        $output | Should -Match "branch deletion only"
+        Get-ToolLog $script:dir | Should -BeNullOrEmpty
+    }
+}
+
 Describe "commit-msg hook" {
     BeforeAll { $script:dir = New-HookRepo "starter/.githooks/pre-commit" }
     AfterAll { Remove-Item $script:dir -Recurse -Force -ErrorAction SilentlyContinue }

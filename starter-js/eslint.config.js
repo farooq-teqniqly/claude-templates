@@ -2,7 +2,7 @@ import js from "@eslint/js";
 import globals from "globals";
 
 export default [
-  { ignores: ["node_modules/", "coverage/", "dist/", ".wrangler/"] },
+  { ignores: ["node_modules/", "coverage/", "dist/", ".wrangler/", ".cloudflare/"] },
   js.configs.recommended,
   {
     languageOptions: {
