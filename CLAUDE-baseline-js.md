@@ -31,11 +31,15 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
 ## Stack defaults
 
 - Plain **vanilla JavaScript** -- no TypeScript, no JSX transpile step, no framework unless
-  the project's own `CLAUDE.md` adds one. Type information goes in JSDoc.
-- Target **Node 22 or above** (22.19.0 or above for a Cloudflare Worker); use the latest JavaScript features where they improve
-  clarity. ES modules only (`"type": "module"` in `package.json`); no CommonJS.
-- `package.json` declares `engines.node` (`>=22`) and a `.nvmrc` pins the major version CI
-  uses. Commit `package-lock.json` and install in CI with `npm ci`, never `npm install`.
+  the project's own `CLAUDE.md` adds one. Type information goes in JSDoc. The one exception
+  is a Cloudflare Worker's `cloudflare.config.ts` and `wrangler.config.ts`, which the `cf`
+  CLI reads.
+- Target **Node 22 or above** (22.19.0 or above for a Cloudflare Worker); use the latest
+  JavaScript features where they improve clarity. ES modules only (`"type": "module"` in
+  `package.json`); no CommonJS.
+- `package.json` declares `engines.node` (`>=22`, or `>=22.19.0` for a Cloudflare Worker)
+  and a `.nvmrc` pins the major version CI uses. Commit `package-lock.json` and install in
+  CI with `npm ci`, never `npm install`.
 - Tests: **Vitest**. Coverage via `@vitest/coverage-v8`, LCOV output for SonarQube.
 - Lint with **ESLint** (flat config, `eslint.config.js`) and format with **Prettier**.
   Formatting is not debated in review; the pre-commit hook enforces it.
