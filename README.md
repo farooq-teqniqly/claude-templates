@@ -35,6 +35,7 @@ pr-center, cloudfare-identity, and others).
 | `starter-js/` | JS counterpart of `starter/`: `package.json` is generated, the rest is `.editorconfig`, `.gitignore`, `.nvmrc`, ESLint/Prettier/Vitest config, `.pr_agent.toml`, `.githooks/` (Prettier + ESLint pre-commit, full-suite pre-push), `.github/` (Node CI, Dependabot), `sonar-project.properties` and `scripts/install-hooks.js`. The stack-neutral parts of `starter/` (`.claude/`, `docs/agents/`, `commit-msg` hook, `.gitattributes`, Markdown lint, PR description check) are reused, not duplicated. |
 | `js-app/` | App scaffolds for `-Stack js`: `frontend/` (static `src/web`, a dev server), `api/` (Cloudflare Worker with a health route) and `both/` (the `wrangler.jsonc` that serves `src/web` as static assets with the Worker on `/api/*`). `ddd/` is the ESLint rule for layer and bounded-context boundaries, added by `-IncludeDdd`. |
 | `Initialize-Project.ps1` | Bootstrap script (Windows PowerShell 5.1 compatible). |
+| `Protect-MainBranch.ps1` | Protects the default branch on GitHub after the first push (see [Post-bootstrap setup](#post-bootstrap-setup)). |
 
 ## Bootstrapping a new project
 
@@ -170,6 +171,31 @@ Create the triage labels the skills use (`wontfix` exists in every new GitHub re
 "needs-triage", "needs-info", "ready-for-agent", "ready-for-human" |
     ForEach-Object { gh label create $_ }
 ```
+
+Once the bootstrap files are pushed, protect the default branch. The script needs an
+authenticated [gh](https://cli.github.com/) with admin rights on the repo. Preview first, which
+writes nothing:
+
+```powershell
+..\claude-templates\Protect-MainBranch.ps1 -TargetDir . -WhatIf
+```
+
+Then apply:
+
+```powershell
+..\claude-templates\Protect-MainBranch.ps1 -TargetDir .
+```
+
+After that, on a repo that had no protection, changes reach the branch only through pull requests, which must be up to date and
+pass the `changes`, `build`, `workflow-lint`, `sonarqube-analysis` and GitGuardian checks. Jobs you removed from
+`ci.yaml` are not required. Pass `-SkipGitGuardian` if the GitGuardian app is not installed on the
+repo. Administrators can override a failing check or an out-of-date branch; the pull request
+requirement has no bypass.
+
+The script manages a ruleset named `main` and the branch protection separately: it creates the one
+that is missing and keeps the one that exists, with a warning. `-Force` replaces both, removing any
+protection settings and required checks the script does not set; there is no undo. GitHub offers
+these rules on private repos only with a paid plan.
 
 ## Local development
 
