@@ -194,6 +194,43 @@ Describe "Protect-MainBranch with the <Starter> workflow" -ForEach @(
         "$warnings" | Should -Not -BeLike "*will not require*"
     }
 
+    It "accepts classic protection whose required checks are null" {
+        $global:ghProtected = $true
+        $global:ghProtection = '{"required_status_checks":null}'
+
+        & $script:protect -TargetDir $script:repo -WarningVariable warnings -WarningAction SilentlyContinue
+
+        Get-Writes | Should -HaveCount 1
+        "$warnings" | Should -Not -BeLike "*will not require*"
+    }
+
+    It "names classic checks listed only as contexts" {
+        $global:ghProtected = $true
+        $global:ghProtection = '{"required_status_checks":{"contexts":["build","worker-tests"]}}'
+
+        & $script:protect -TargetDir $script:repo -WarningVariable warnings -WarningAction SilentlyContinue
+
+        "$warnings" | Should -BeLike "*will not require: worker-tests.*"
+    }
+
+    It "names a classic check pinned to another app, but not one any app may report" {
+        $global:ghProtected = $true
+        $global:ghProtection = '{"required_status_checks":{"checks":[{"context":"build","app_id":99},{"context":"changes","app_id":-1},{"context":"workflow-lint","app_id":15368}],"contexts":["build","changes","workflow-lint"]}}'
+
+        & $script:protect -TargetDir $script:repo -WarningVariable warnings -WarningAction SilentlyContinue
+
+        "$warnings" | Should -BeLike "*will not require: build (from app 99).*"
+    }
+
+    It "names a ruleset check pinned to another app when replacing" {
+        $global:ghRulesets = '{"id":7,"name":"main"}'
+        $global:ghRuleset = '{"rules":[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"build","integration_id":99},{"context":"changes","integration_id":15368}]}}]}'
+
+        & $script:protect -TargetDir $script:repo -Force -WarningVariable warnings -WarningAction SilentlyContinue
+
+        "$warnings" | Should -BeLike "*removes the required checks: build (from app 99).*"
+    }
+
     It "replaces the ruleset with -Force and names the checks it removes" {
         $global:ghRulesets = '{"id":7,"name":"main"}'
 

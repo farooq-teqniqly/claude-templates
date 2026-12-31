@@ -99,6 +99,27 @@ function Get-JobId {
     }
 }
 
+# Under StrictMode, reading a property that a response omits throws.
+function Get-Property {
+    param($InputObject, [string] $Name)
+    if ($InputObject -and $InputObject.PSObject.Properties[$Name]) { $InputObject.$Name }
+}
+
+# Names the existing checks the proposed ones will not enforce: a missing name, or a name pinned
+# to another app. An app ID that is absent or -1 means any app may report the check.
+function Get-Unenforced {
+    param($Existing, [string] $AppProperty, $Proposed)
+    foreach ($check in $Existing) {
+        $match = @($Proposed | Where-Object { $_.context -eq $check.context })
+        $app = Get-Property $check $AppProperty
+        if ($match.Count -eq 0) {
+            $check.context
+        } elseif ($app -gt 0 -and $app -ne $match[0].integration_id) {
+            "$($check.context) (from app $app)"
+        }
+    }
+}
+
 # .NET file APIs resolve a relative path against the process directory, not this location.
 $TargetDir = (Resolve-Path -LiteralPath $TargetDir).ProviderPath
 $ciPath = Join-Path $TargetDir ".github/workflows/ci.yaml"
@@ -157,10 +178,13 @@ if ($classic.Code -eq 0) {
     $advice = if ($hasRuleset -and -not $Force) {
         "Do not remove it yet: this run leaves the existing ruleset 'main' unchanged, and it may not require the same checks. Run with -Force first."
     } else {
-        $required = (ConvertFrom-Json $classic.Text).PSObject.Properties["required_status_checks"]
-        $unrequired = @(if ($required) {
-            $required.Value.checks | ForEach-Object { $_.context } | Where-Object { $names -notcontains $_ }
-        })
+        $required = Get-Property (ConvertFrom-Json $classic.Text) "required_status_checks"
+        $old = @(Get-Property $required "checks" | Where-Object { $_ })
+        # "contexts" is the older form of the list, with names only.
+        $listedNames = @($old | ForEach-Object { $_.context })
+        $old += @(Get-Property $required "contexts" | Where-Object { $_ -and $listedNames -notcontains $_ } |
+            ForEach-Object { [pscustomobject]@{ context = $_ } })
+        $unrequired = @(Get-Unenforced $old "app_id" $checks)
         $text = "Remove it in the repository settings only after the ruleset is in place, if the ruleset is to replace it."
         if ($unrequired.Count -gt 0) { $text += " It requires checks the ruleset will not require: $($unrequired -join ', ')." }
         $text
@@ -177,9 +201,9 @@ $verb = if ($hasRuleset) { "replace" } else { "create" }
 $actions = @("$verb ruleset 'main' (pull request, squash only)", "require the checks: $($names -join ', ')")
 if ($hasRuleset) {
     $current = ConvertFrom-Json (Invoke-GhOrThrow @("api", "$api/rulesets/$($existing[0].id)"))
-    $dropped = @($current.rules | Where-Object { $_.type -eq "required_status_checks" } |
-        ForEach-Object { $_.parameters.required_status_checks } | ForEach-Object { $_.context } |
-        Where-Object { $names -notcontains $_ })
+    $old = @($current.rules | Where-Object { $_.type -eq "required_status_checks" } |
+        ForEach-Object { $_.parameters.required_status_checks })
+    $dropped = @(Get-Unenforced $old "integration_id" $checks)
     $lost = ""
     if ($dropped.Count -gt 0) { $lost = " This removes the required checks: $($dropped -join ', ')." }
     Write-Warning "-Force overwrites the whole ruleset 'main' with this script's values: other rules are removed, and settings such as approvals and bypass actors are reset.$lost"
