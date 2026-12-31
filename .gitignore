@@ -219,3 +219,7 @@ __marimo__/
 
 # Pester -CI output
 testResults.xml
+
+# .NET build output
+[Bb]in/
+[Oo]bj/
