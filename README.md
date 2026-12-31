@@ -206,9 +206,9 @@ through pull requests, merged by squash, that pass the `changes`, `build`, `work
 you removed are not required. Pass `-SkipGitGuardian` if the GitGuardian app is not installed on
 the repo. To get past a failing check you have to edit the ruleset.
 
-A required check is matched by its job ID. Giving one of those jobs a `name:` or a matrix, or
-adding a `paths` filter to `docs-lint.yaml`, stops the check from reporting and blocks every
-pull request.
+A required check is matched by its job ID. Giving one of those jobs a `name:` or a matrix stops
+the check from reporting and blocks every pull request. A `paths` filter on the `pull_request`
+trigger of `docs-lint.yaml` blocks the pull requests it filters out.
 
 An existing `main` ruleset is kept, with a warning. `-Force` overwrites the whole ruleset with
 the script's values, so other rules and required checks are removed and settings such as
