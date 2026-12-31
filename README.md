@@ -187,7 +187,7 @@ Then apply:
 ```
 
 After that, on a repo that had no protection, changes reach the branch only through pull requests, which must be up to date and
-pass the `changes`, `build`, `sonarqube-analysis` and GitGuardian checks. Jobs you removed from
+pass the `changes`, `build`, `workflow-lint`, `sonarqube-analysis` and GitGuardian checks. Jobs you removed from
 `ci.yaml` are not required. Pass `-SkipGitGuardian` if the GitGuardian app is not installed on the
 repo. Administrators can override a failing check or an out-of-date branch; the pull request
 requirement has no bypass.

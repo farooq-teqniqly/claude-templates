@@ -12,7 +12,7 @@
     Each layer is handled on its own: a missing one is created, an existing one is left as
     is unless -Force is passed.
 
-    The required checks are the changes, build and sonarqube-analysis jobs found in the
+    The required checks are the changes, build, workflow-lint and sonarqube-analysis jobs found in the
     repo's .github/workflows/ci.yaml, so a deleted job is never waited for, plus GitGuardian.
 
 .PARAMETER TargetDir
@@ -105,7 +105,7 @@ foreach ($line in $ci -split "\r?\n") {
 }
 
 $checks = @()
-foreach ($job in "changes", "build", "sonarqube-analysis") {
+foreach ($job in "changes", "build", "workflow-lint", "sonarqube-analysis") {
     if ($jobIds -ccontains $job) {
         $checks += @{ context = $job; app_id = $actionsAppId }
     } else {

@@ -58,8 +58,8 @@ Describe "Protect-MainBranch with the <Starter> workflow" -ForEach @(
         $writes[0].Body.rules[2].parameters.required_approving_review_count | Should -Be 0
         $writes[1].Line | Should -BeLike "api -X PUT repos/o/r/branches/main/protection *"
         $writes[1].Body.required_status_checks.checks.context |
-            Should -Be "changes", "build", "sonarqube-analysis", "GitGuardian Security Checks"
-        $writes[1].Body.required_status_checks.checks.app_id | Should -Be 15368, 15368, 15368, 46505
+            Should -Be "changes", "build", "workflow-lint", "sonarqube-analysis", "GitGuardian Security Checks"
+        $writes[1].Body.required_status_checks.checks.app_id | Should -Be 15368, 15368, 15368, 15368, 46505
         $writes[1].Body.required_status_checks.strict | Should -BeTrue
         $writes[1].Body.enforce_admins | Should -BeFalse
     }
@@ -70,7 +70,7 @@ Describe "Protect-MainBranch with the <Starter> workflow" -ForEach @(
 
         & $script:protect -TargetDir $script:repo -SkipGitGuardian -WarningVariable warnings -WarningAction SilentlyContinue
 
-        (Get-Writes)[1].Body.required_status_checks.checks.context | Should -Be "changes", "build"
+        (Get-Writes)[1].Body.required_status_checks.checks.context | Should -Be "changes", "build", "workflow-lint"
         "$warnings" | Should -BeLike "*No 'sonarqube-analysis' job*"
     }
 
@@ -90,7 +90,7 @@ Describe "Protect-MainBranch with the <Starter> workflow" -ForEach @(
         & $script:protect -TargetDir $script:repo
 
         (Get-Writes)[1].Body.required_status_checks.checks.context |
-            Should -Be "changes", "build", "sonarqube-analysis", "GitGuardian Security Checks"
+            Should -Be "changes", "build", "workflow-lint", "sonarqube-analysis", "GitGuardian Security Checks"
     }
 
     It "ignores a key named like a job outside the jobs mapping" {
