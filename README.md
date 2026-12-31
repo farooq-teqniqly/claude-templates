@@ -173,17 +173,28 @@ Create the triage labels the skills use (`wontfix` exists in every new GitHub re
 ```
 
 Once the bootstrap files are pushed, protect the default branch. The script needs an
-authenticated [gh](https://cli.github.com/) with admin rights on the repo; preview with `-WhatIf`:
+authenticated [gh](https://cli.github.com/) with admin rights on the repo. Preview first, which
+writes nothing:
+
+```powershell
+..\claude-templates\Protect-MainBranch.ps1 -TargetDir . -WhatIf
+```
+
+Then apply:
 
 ```powershell
 ..\claude-templates\Protect-MainBranch.ps1 -TargetDir .
 ```
 
-After that, changes reach the branch only through pull requests, which must be up to date and
+After that, on a repo that had no protection, changes reach the branch only through pull requests, which must be up to date and
 pass the `changes`, `build`, `sonarqube-analysis` and GitGuardian checks. Jobs you removed from
 `ci.yaml` are not required. Pass `-SkipGitGuardian` if the GitGuardian app is not installed on the
-repo. Existing protection is kept unless you pass `-Force`. GitHub offers these rules on private
-repos only with a paid plan.
+repo.
+
+The script manages a ruleset named `main` and the branch protection separately: it creates the one
+that is missing and keeps the one that exists, with a warning. `-Force` replaces both, removing any
+protection settings and required checks the script does not set; there is no undo. GitHub offers
+these rules on private repos only with a paid plan.
 
 ## Local development
 
