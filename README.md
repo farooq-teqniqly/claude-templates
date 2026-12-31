@@ -199,16 +199,17 @@ Then apply:
 ..\claude-templates\Protect-MainBranch.ps1 -TargetDir .
 ```
 
-After that, on a repo that had no protection, changes reach the branch only through pull requests, which must be up to date and
-pass the `changes`, `build`, `workflow-lint`, `sonarqube-analysis` and GitGuardian checks. Jobs you removed from
-`ci.yaml` are not required. Pass `-SkipGitGuardian` if the GitGuardian app is not installed on the
-repo. Administrators can override a failing check or an out-of-date branch; the pull request
-requirement has no bypass.
+The script creates one ruleset named `main` with no bypass. Changes then reach the branch only
+through pull requests, merged by squash, that pass the `changes`, `build`, `workflow-lint`,
+`sonarqube-analysis` and GitGuardian checks, plus `docs-lint` where the repo has
+`docs-lint.yaml`. The branch need not be up to date before merging. Jobs you removed are not
+required. Pass `-SkipGitGuardian` if the GitGuardian app is not installed on the repo. To get
+past a failing check you have to edit the ruleset.
 
-The script manages a ruleset named `main` and the branch protection separately: it creates the one
-that is missing and keeps the one that exists, with a warning. `-Force` replaces both, removing any
-protection settings and required checks the script does not set; there is no undo. GitHub offers
-these rules on private repos only with a paid plan.
+An existing `main` ruleset is kept, with a warning. `-Force` replaces it, removing any rules and
+required checks the script does not set; there is no undo. The script never changes classic
+branch protection, which still applies alongside the ruleset: it warns so you can remove it in
+the repository settings. GitHub offers rulesets on private repos only with a paid plan.
 
 ## Local development
 
