@@ -90,13 +90,14 @@ jobs:
       - name: Build solution
         run: dotnet build "{{PROJECT_NAME}}.slnx" --configuration Release --no-restore
 
-      # Tests run here only for PRs from forks. A fork PR cannot read SONAR_TOKEN,
-      # so the sonarqube-analysis job (which runs the same tests with coverage) is
-      # skipped for it -- this step is the fallback so fork PRs are still tested.
-      # Same-repo PRs and pushes get their test run from sonarqube-analysis instead
-      # of running the suite twice.
+      # Tests run here only for PRs that cannot read SONAR_TOKEN: fork PRs, and
+      # Dependabot PRs (Dependabot-triggered runs get Dependabot secrets, not the
+      # repository's). The sonarqube-analysis job, which runs the same tests with
+      # coverage, is skipped for both -- this step is the fallback so they are still
+      # tested. Other same-repo PRs and pushes get their test run from
+      # sonarqube-analysis instead of running the suite twice.
       - name: Run tests
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        if: github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]')
         run: dotnet test "{{PROJECT_NAME}}.slnx" --configuration Release --no-build --verbosity normal
 
   workflow-lint:
@@ -153,7 +154,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: build
-    if: ${{ !cancelled() && needs.build.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) }}
     permissions:
       contents: read
 

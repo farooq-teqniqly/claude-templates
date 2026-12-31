@@ -220,6 +220,11 @@ A repo protected by an earlier version of this script has its required checks in
 protection, not in the ruleset. Run with `-Force -WhatIf`, then with `-Force`, check the ruleset
 in the repository settings, and only then remove classic protection.
 
+A .NET repo bootstrapped from an earlier version of the starter fails `sonarqube-analysis` on
+Dependabot pull requests, which cannot read `SONAR_TOKEN`, and so cannot merge them. Copy the
+`Run tests` and `sonarqube-analysis` conditions from `starter/.github/workflows/ci.yaml`, or add
+`SONAR_TOKEN` as a Dependabot secret.
+
 ## Local development
 
 CI lints this repo's own Markdown with the starter's rules. Run the same check with:
