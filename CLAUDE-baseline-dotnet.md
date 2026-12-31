@@ -303,4 +303,5 @@ double-braced PROJECT_NAME token when the baseline copy is synced.
 Compose these from the template repo when they fit the project:
 
 - `CLAUDE-domain-driven-design.md` -- domain modeling principles (value objects, state
-  types over enums, outcomes as types).
+  types over enums, outcomes as types), with `CLAUDE-domain-driven-design-dotnet.md` on applying
+  and enforcing them.

@@ -23,7 +23,8 @@ pr-center, cloudfare-identity, and others).
 | Path | What it is |
 | --- | --- |
 | `CLAUDE-baseline-dotnet.md` | Shared .NET conventions (stack defaults, code style, testing, commits). `{{PROJECT_NAME}}` is replaced at bootstrap. |
-| `CLAUDE-domain-driven-design.md` | Optional module: domain modeling principles. |
+| `CLAUDE-domain-driven-design.md` | Optional module (`-IncludeDdd`, both stacks): domain modeling principles. |
+| `CLAUDE-domain-driven-design-dotnet.md`, `CLAUDE-domain-driven-design-js.md` | Its companion for each stack: how to apply and enforce the principles there. |
 | `starter/` | Files copied into a new repo: `Directory.Build.props`, `Directory.Packages.props`, `global.json`, `nuget.config`, `coverlet.runsettings`, `.config/dotnet-tools.json`, `.editorconfig`, `.gitattributes`, `.pr_agent.toml`, `.githooks/` (Conventional Commits and attribution, CSharpier, workflow/shell lint, and full-suite pre-push hooks), `.github/` (CI below), `.claude/settings.json` and `docs/agents/` (both below). |
 | `starter/.claude/settings.json` | Enables the `mattpocock-skills` plugin (see [Skills and workflow](#skills-and-workflow)). |
 | `starter/.claude/skills/pr-review-loop/` | Skill that waits for the review bots and CI on a pull request, then fixes or answers each finding (see [Skills and workflow](#skills-and-workflow)). |
@@ -32,7 +33,7 @@ pr-center, cloudfare-identity, and others).
 | `CLAUDE-baseline-js.md` | Shared vanilla JavaScript conventions (Node 22+, ES modules, Vitest, ESLint/Prettier, commits). `{{PROJECT_NAME}}` is replaced at bootstrap. Used by `-Stack js`. |
 | `CLAUDE-vanilla-js-ui.md` | Optional module: framework-free browser UI conventions (no bundler, Bootstrap from a pinned CDN with SRI, DOM-safe rendering, accessibility, testability). Added by `-Stack js` for `frontend` and `both`. |
 | `starter-js/` | JS counterpart of `starter/`: `package.json` is generated, the rest is `.editorconfig`, `.gitignore`, `.nvmrc`, ESLint/Prettier/Vitest config, `.pr_agent.toml`, `.githooks/` (Prettier + ESLint pre-commit, full-suite pre-push), `.github/` (Node CI, Dependabot), `sonar-project.properties` and `scripts/install-hooks.js`. The stack-neutral parts of `starter/` (`.claude/`, `docs/agents/`, `commit-msg` hook, `.gitattributes`, Markdown lint, PR description check) are reused, not duplicated. |
-| `js-app/` | App scaffolds for `-Stack js`: `frontend/` (static `src/web`, a dev server), `api/` (Cloudflare Worker with a health route) and `both/` (the `wrangler.jsonc` that serves `src/web` as static assets with the Worker on `/api/*`). |
+| `js-app/` | App scaffolds for `-Stack js`: `frontend/` (static `src/web`, a dev server), `api/` (Cloudflare Worker with a health route) and `both/` (the `wrangler.jsonc` that serves `src/web` as static assets with the Worker on `/api/*`). `ddd/` is the ESLint rule for layer and bounded-context boundaries, added by `-IncludeDdd`. |
 | `Initialize-Project.ps1` | Bootstrap script (Windows PowerShell 5.1 compatible). |
 
 ## Bootstrapping a new project
@@ -53,7 +54,7 @@ dotnet tool restore
    `CLAUDE.md` that imports it via `@CLAUDE-baseline.md`, with TODO stubs for
    project-specific content.
 3. Applies the optional flag:
-   - `-IncludeDdd`: copies the DDD module and imports it. Inserts `PackageVersion` entries
+   - `-IncludeDdd`: copies the DDD module and its .NET companion and imports both. Inserts `PackageVersion` entries
      for `TngTech.ArchUnitNET` and `TngTech.ArchUnitNET.xUnitV3` (0.13.4) into the target's
      `Directory.Packages.props`, for architecture tests.
 
@@ -79,12 +80,11 @@ dotnet tool restore
 ### Vanilla JavaScript projects
 
 ```powershell
-..\claude-templates\Initialize-Project.ps1 -TargetDir . -ProjectName my-site -Stack js [-AppType frontend|api|both]
+..\claude-templates\Initialize-Project.ps1 -TargetDir . -ProjectName my-site -Stack js [-AppType frontend|api|both] [-IncludeDdd]
 ```
 
-`-Stack js` replaces the .NET scaffolding (no solution, projects, or `Directory.*` files)
-and rejects `-IncludeDdd`. `-AppType` is rejected
-without `-Stack js`.
+`-Stack js` replaces the .NET scaffolding (no solution, projects, or `Directory.*` files).
+`-AppType` is rejected without `-Stack js`.
 
 - **No framework, no bundler.** Front-end code is plain ES modules in `src/web/` that the
   browser loads as written. Bootstrap (and Bootstrap Icons) come from jsDelivr at a pinned
@@ -95,6 +95,12 @@ without `-Stack js`.
   `npm run dev` (`wrangler dev`) and `npm run build` (`wrangler deploy --dry-run`).
 - `-AppType both`: the two combined in one Worker. Static files in `src/web` are served by
   Workers assets; the Worker runs only for `/api/*`.
+- `-IncludeDdd` (any `-AppType`): copies the DDD module and its JavaScript companion and imports both.
+  Also adds `scripts/eslint-layer-boundaries.js` with its tests and enables it in
+  `eslint.config.js`, so `npm run lint` fails on an import that breaks the layers or crosses
+  bounded contexts. It creates no context folders; the companion file describes the layout. On an
+  existing project, a config that no longer has the starter's shape is left alone and the manual
+  step is reported.
 - `ProjectName` is a repo-style name of 1-63 characters (letters, digits, `.`, `_`, `-`; starts with a letter, ends
   with a letter or digit; 63 is the Cloudflare Worker name limit). The npm package and
   Worker name are its lowercase form with `.` and `_` mapped to `-`.

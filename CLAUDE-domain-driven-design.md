@@ -2,6 +2,8 @@
 
 These principles apply to any domain model regardless of language or tech stack.
 They correct the most common patterns AI code generation tools produce by default.
+Examples are C#. The companion file, `CLAUDE-domain-driven-design-<stack>.md`, says how to apply and
+enforce them in this project's stack.
 
 ---
 
@@ -97,11 +99,3 @@ Before accepting AI-generated model code, verify:
 - [ ] Each type only exposes methods valid in that state
 - [ ] Operations return typed outcomes — no exceptions for expected alternate paths
 - [ ] No method body with "which state am I in?" branching logic
-
----
-
-## Enforcing the rules
-
-Layering and dependency rules should be enforced by architecture tests, not review alone. Use
-ArchUnitNET (`TngTech.ArchUnitNET`, `TngTech.ArchUnitNET.xUnitV3`; pinned in
-`Directory.Packages.props` by the starter script when that file exists) in a `<ProjectName>.ArchitectureTests` project. `Initialize-Project.ps1 -IncludeDdd` scaffolds this project (referencing the layer projects, packages without a `Version` attribute per central package management) and pins the packages.
