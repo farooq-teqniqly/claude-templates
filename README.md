@@ -202,14 +202,23 @@ Then apply:
 The script creates one ruleset named `main` with no bypass. Changes then reach the branch only
 through pull requests, merged by squash, that pass the `changes`, `build`, `workflow-lint`,
 `sonarqube-analysis` and GitGuardian checks, plus `docs-lint` where the repo has
-`docs-lint.yaml`. The branch need not be up to date before merging. Jobs you removed are not
-required. Pass `-SkipGitGuardian` if the GitGuardian app is not installed on the repo. To get
-past a failing check you have to edit the ruleset.
+`docs-lint.yaml`. The ruleset does not require a branch to be up to date before merging. Jobs
+you removed are not required. Pass `-SkipGitGuardian` if the GitGuardian app is not installed on
+the repo. To get past a failing check you have to edit the ruleset.
 
-An existing `main` ruleset is kept, with a warning. `-Force` replaces it, removing any rules and
-required checks the script does not set; there is no undo. The script never changes classic
-branch protection, which still applies alongside the ruleset: it warns so you can remove it in
-the repository settings. GitHub offers rulesets on private repos only with a paid plan.
+A required check is matched by its job ID. Giving one of those jobs a `name:` or a matrix, or
+adding a `paths` filter to `docs-lint.yaml`, stops the check from reporting and blocks every
+pull request.
+
+An existing `main` ruleset is kept, with a warning. `-Force` overwrites the whole ruleset with
+the script's values, so other rules and required checks are removed and settings such as
+approvals and bypass actors are reset; there is no undo. The script never changes classic
+branch protection, which still applies alongside the ruleset, including its own required checks
+and any up-to-date requirement. GitHub offers rulesets on private repos only with a paid plan.
+
+A repo protected by an earlier version of this script has its required checks in classic
+protection, not in the ruleset. Run with `-Force -WhatIf`, then with `-Force`, check the ruleset
+in the repository settings, and only then remove classic protection.
 
 ## Local development
 

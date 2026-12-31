@@ -23,8 +23,9 @@
     the repo, or pull requests will wait for that check forever.
 
 .PARAMETER Force
-    Replace an existing ruleset named "main". Rules and required checks this script does not
-    set are removed.
+    Replace an existing ruleset named "main". The whole ruleset is overwritten with this
+    script's values: other rules and required checks are removed, and settings such as
+    required approvals and bypass actors are reset.
 
 .EXAMPLE
     .\Protect-MainBranch.ps1 -TargetDir C:\src\my\my-api -WhatIf
@@ -94,7 +95,7 @@ function Get-JobId {
         if (-not $inJobs) { continue }
         $indent = $line.Length - $line.TrimStart(' ').Length
         if ($null -eq $jobIndent) { $jobIndent = $indent }
-        if ($indent -eq $jobIndent -and $line -match '^ +([\w-]+):\s*(#.*)?$') { $Matches[1] }
+        if ($indent -eq $jobIndent -and $line -match '^ +(["'']?)([\w-]+)\1:\s*(#.*)?$') { $Matches[2] }
     }
 }
 
@@ -138,9 +139,7 @@ if (-not $repo.squashMergeAllowed) {
 
 # Classic protection applies on top of a ruleset, so its rules stay in force.
 $classic = Invoke-Gh @("api", "$api/branches/$branch/protection")
-if ($classic.Code -eq 0) {
-    Write-Warning "'$branch' of $($repo.nameWithOwner) also has classic branch protection, which still applies. Remove it in the repository settings if the ruleset is to replace it."
-} elseif ($classic.Text -notmatch "Branch not protected") {
+if ($classic.Code -ne 0 -and $classic.Text -notmatch "Branch not protected") {
     throw "Could not read the protection of '$branch':`n$($classic.Text)"
 }
 
@@ -152,6 +151,23 @@ $existing = @($listed -split "\n" | Where-Object { $_ } | ForEach-Object { Conve
     Where-Object { $_.name -eq "main" })
 $hasRuleset = $existing.Count -gt 0
 
+# Classic protection may hold the only required checks (an earlier version of this script put
+# them there), so removing it is advised only once this run's ruleset replaces it.
+if ($classic.Code -eq 0) {
+    $advice = if ($hasRuleset -and -not $Force) {
+        "Do not remove it yet: this run leaves the existing ruleset 'main' unchanged, and it may not require the same checks. Run with -Force first."
+    } else {
+        $required = (ConvertFrom-Json $classic.Text).PSObject.Properties["required_status_checks"]
+        $unrequired = @(if ($required) {
+            $required.Value.checks | ForEach-Object { $_.context } | Where-Object { $names -notcontains $_ }
+        })
+        $text = "Remove it in the repository settings only after the ruleset is in place, if the ruleset is to replace it."
+        if ($unrequired.Count -gt 0) { $text += " It requires checks the ruleset will not require: $($unrequired -join ', ')." }
+        $text
+    }
+    Write-Warning "'$branch' of $($repo.nameWithOwner) also has classic branch protection, which still applies. $advice"
+}
+
 if ($hasRuleset -and -not $Force) {
     Write-Warning "Ruleset 'main' already exists on $($repo.nameWithOwner); left as is, so check its rules and required checks. Use -Force to replace it."
     return
@@ -162,11 +178,11 @@ $actions = @("$verb ruleset 'main' (pull request, squash only)", "require the ch
 if ($hasRuleset) {
     $current = ConvertFrom-Json (Invoke-GhOrThrow @("api", "$api/rulesets/$($existing[0].id)"))
     $dropped = @($current.rules | Where-Object { $_.type -eq "required_status_checks" } |
-        ForEach-Object { $_.parameters.required_status_checks.context } |
+        ForEach-Object { $_.parameters.required_status_checks } | ForEach-Object { $_.context } |
         Where-Object { $names -notcontains $_ })
-    $lost = "rules this script does not set"
-    if ($dropped.Count -gt 0) { $lost += ", and the required checks: $($dropped -join ', ')" }
-    Write-Warning "-Force replaces the ruleset 'main', removing $lost."
+    $lost = ""
+    if ($dropped.Count -gt 0) { $lost = " This removes the required checks: $($dropped -join ', ')." }
+    Write-Warning "-Force overwrites the whole ruleset 'main' with this script's values: other rules are removed, and settings such as approvals and bypass actors are reset.$lost"
 }
 $summary = $actions -join "; "
 if (-not $PSCmdlet.ShouldProcess("$($repo.nameWithOwner) '$branch'", $summary)) { return }

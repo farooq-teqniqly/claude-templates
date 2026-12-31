@@ -20,7 +20,7 @@ BeforeAll {
                 squashMergeAllowed = $global:ghSquash } | ConvertTo-Json -Compress
         }
         if ($line -eq "api repos/o/r/branches/main/protection") {
-            if ($global:ghProtected) { return "{}" }
+            if ($global:ghProtected) { return $global:ghProtection }
             $global:LASTEXITCODE = 1
             return $global:ghProtectionError
         }
@@ -39,7 +39,7 @@ BeforeAll {
 
 AfterAll {
     Remove-Item function:\gh
-    Remove-Variable ghCalls, ghProtected, ghProtectionError, ghRulesets, ghRuleset, ghSquash -Scope Global
+    Remove-Variable ghCalls, ghProtected, ghProtection, ghProtectionError, ghRulesets, ghRuleset, ghSquash -Scope Global
 }
 
 Describe "Protect-MainBranch with the <Starter> workflow" -ForEach @(
@@ -48,6 +48,7 @@ Describe "Protect-MainBranch with the <Starter> workflow" -ForEach @(
     BeforeEach {
         $global:ghCalls = @()
         $global:ghProtected = $false
+        $global:ghProtection = '{"required_status_checks":{"checks":[{"context":"build"},{"context":"worker-tests"}]}}'
         $global:ghRulesets = @()
         $global:ghRuleset = '{"rules":[{"type":"deletion"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"build"},{"context":"worker-tests"}]}}]}'
         $global:ghSquash = $true
@@ -69,12 +70,15 @@ Describe "Protect-MainBranch with the <Starter> workflow" -ForEach @(
         $writes[0].Body.rules.type |
             Should -Be "deletion", "non_fast_forward", "pull_request", "required_status_checks"
         $writes[0].Body.bypass_actors | Should -HaveCount 0
+        $writes[0].Body.enforcement | Should -Be "active"
+        $writes[0].Body.target | Should -Be "branch"
+        $writes[0].Body.conditions.ref_name.include | Should -Be "~DEFAULT_BRANCH"
         $writes[0].Body.rules[2].parameters.required_approving_review_count | Should -Be 0
         $writes[0].Body.rules[2].parameters.allowed_merge_methods | Should -Be "squash"
         $writes[0].Body.rules[3].parameters.strict_required_status_checks_policy | Should -BeFalse
         (Get-RequiredChecks).context | Should -Be $script:expected
         (Get-RequiredChecks)[-1].integration_id | Should -Be 46505
-        (Get-RequiredChecks)[0].integration_id | Should -Be 15368
+        @((Get-RequiredChecks) | Select-Object -SkipLast 1).integration_id | Sort-Object -Unique | Should -Be 15368
         $warnings | Should -BeNullOrEmpty
     }
 
@@ -101,6 +105,15 @@ Describe "Protect-MainBranch with the <Starter> workflow" -ForEach @(
     It "finds jobs at another indentation" {
         $ci = "$script:repo/.github/workflows/ci.yaml"
         (Get-Content $ci -Raw) -replace "(?m)^( +)", '$1$1' | Set-Content $ci
+
+        & $script:protect -TargetDir $script:repo
+
+        (Get-RequiredChecks).context | Should -Be $script:expected
+    }
+
+    It "requires a job whose key is quoted with <Quote>" -ForEach @(@{ Quote = '"' }, @{ Quote = "'" }) {
+        $ci = "$script:repo/.github/workflows/ci.yaml"
+        (Get-Content $ci -Raw) -replace "(?m)^  build:", "  ${Quote}build${Quote}:" | Set-Content $ci
 
         & $script:protect -TargetDir $script:repo
 
@@ -156,6 +169,29 @@ Describe "Protect-MainBranch with the <Starter> workflow" -ForEach @(
         $writes | Should -HaveCount 1
         $writes[0].Line | Should -BeLike "api -X POST repos/o/r/rulesets *"
         "$warnings" | Should -BeLike "*classic branch protection*"
+        "$warnings" | Should -BeLike "*only after the ruleset is in place*"
+        "$warnings" | Should -BeLike "*will not require: worker-tests.*"
+    }
+
+    It "advises keeping classic protection when the existing ruleset is left as is" {
+        $global:ghProtected = $true
+        $global:ghRulesets = '{"id":7,"name":"main"}'
+
+        & $script:protect -TargetDir $script:repo -WarningVariable warnings -WarningAction SilentlyContinue
+
+        Get-Writes | Should -HaveCount 0
+        "$warnings" | Should -BeLike "*Do not remove it*-Force*"
+        "$warnings" | Should -Not -BeLike "*Remove it in the repository settings*"
+    }
+
+    It "accepts classic protection that requires no checks" {
+        $global:ghProtected = $true
+        $global:ghProtection = "{}"
+
+        & $script:protect -TargetDir $script:repo -WarningVariable warnings -WarningAction SilentlyContinue
+
+        Get-Writes | Should -HaveCount 1
+        "$warnings" | Should -Not -BeLike "*will not require*"
     }
 
     It "replaces the ruleset with -Force and names the checks it removes" {
@@ -164,7 +200,27 @@ Describe "Protect-MainBranch with the <Starter> workflow" -ForEach @(
         & $script:protect -TargetDir $script:repo -Force -WarningVariable warnings -WarningAction SilentlyContinue
 
         (Get-Writes)[0].Line | Should -BeLike "api -X PUT repos/o/r/rulesets/7 *"
-        "$warnings" | Should -BeLike "*required checks: worker-tests.*"
+        "$warnings" | Should -BeLike "*approvals and bypass actors*"
+        "$warnings" | Should -BeLike "*removes the required checks: worker-tests.*"
+    }
+
+    It "sends the same ruleset when replacing as when creating" {
+        & $script:protect -TargetDir $script:repo
+        $global:ghRulesets = '{"id":7,"name":"main"}'
+        & $script:protect -TargetDir $script:repo -Force -WarningAction SilentlyContinue
+
+        $writes = @(Get-Writes)
+        $writes | Should -HaveCount 2
+        ConvertTo-Json $writes[1].Body -Depth 10 | Should -Be (ConvertTo-Json $writes[0].Body -Depth 10)
+    }
+
+    It "replaces a ruleset whose list of required checks is empty" {
+        $global:ghRulesets = '{"id":7,"name":"main"}'
+        $global:ghRuleset = '{"rules":[{"type":"required_status_checks","parameters":{"required_status_checks":[]}}]}'
+
+        & $script:protect -TargetDir $script:repo -Force -WarningAction SilentlyContinue
+
+        (Get-Writes)[0].Line | Should -BeLike "api -X PUT repos/o/r/rulesets/7 *"
     }
 
     It "replaces a ruleset that requires no checks" {
