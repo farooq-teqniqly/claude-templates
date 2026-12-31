@@ -189,7 +189,8 @@ Then apply:
 After that, on a repo that had no protection, changes reach the branch only through pull requests, which must be up to date and
 pass the `changes`, `build`, `sonarqube-analysis` and GitGuardian checks. Jobs you removed from
 `ci.yaml` are not required. Pass `-SkipGitGuardian` if the GitGuardian app is not installed on the
-repo.
+repo. Administrators can override a failing check or an out-of-date branch; the pull request
+requirement has no bypass.
 
 The script manages a ruleset named `main` and the branch protection separately: it creates the one
 that is missing and keeps the one that exists, with a warning. `-Force` replaces both, removing any
