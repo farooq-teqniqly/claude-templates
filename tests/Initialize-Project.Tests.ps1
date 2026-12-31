@@ -545,6 +545,24 @@ Describe "Initialize-Project.ps1 -Stack js scaffold behaviours" {
         }
     }
 
+    It "keeps the bytes of an existing .gitignore and drops its BOM" {
+        $dir = New-TempDir
+        try {
+            $path = Join-Path $dir ".gitignore"
+            # A BOM, then a Latin-1 e-acute, which is not valid UTF-8.
+            $own = [byte[]](0x63, 0x61, 0x66, 0xE9, 0x0A)
+            [System.IO.File]::WriteAllBytes($path, [byte[]](0xEF, 0xBB, 0xBF) + $own)
+            $r = Invoke-InitJs $dir
+            $r.ExitCode | Should -Be 0 -Because $r.Output
+            $after = [System.IO.File]::ReadAllBytes($path)
+            $after[0] | Should -Be ([byte][char]'#')
+            $after[-$own.Length..-1] | Should -Be $own
+            @($after | Where-Object { $_ -eq 0xEF }).Count | Should -Be 0
+        } finally {
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
     It "stages the other files when a copied hook or script is ignored" {
         $dir = New-TempDir
         try {

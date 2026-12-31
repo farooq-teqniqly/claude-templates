@@ -455,7 +455,12 @@ function Install-Dependencies {
 # the top: git lets a later rule win, so the project's own rules and negations still apply.
 function Add-GitignoreEntries {
     $path = Join-Path $TargetDir ".gitignore"
-    $text = [System.IO.File]::ReadAllText($path)
+    # Latin-1 maps each byte to one character, so the project's own lines are written back exactly
+    # as they were, whatever their encoding. git skips a BOM only at the start, so it is dropped.
+    $bytes = [System.Text.Encoding]::GetEncoding(28591)
+    $text = $bytes.GetString([System.IO.File]::ReadAllBytes($path))
+    $bom = $bytes.GetString([byte[]](0xEF, 0xBB, 0xBF))
+    if ($text.StartsWith($bom, [System.StringComparison]::Ordinal)) { $text = $text.Substring($bom.Length) }
     $present = @($text -split "`n" | ForEach-Object { $_.Trim() })
     $groups = @(
         @(".env", ".env.*", "!.env.example"),
@@ -473,7 +478,7 @@ function Add-GitignoreEntries {
     if ($added.Count -eq 0) { return }
     $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
     $block = (@("# Secrets and local state") + $added) -join $eol
-    [System.IO.File]::WriteAllText($path, "$block$eol$eol$text", (New-Object System.Text.UTF8Encoding($false)))
+    [System.IO.File]::WriteAllText($path, "$block$eol$eol$text", $bytes)
     # The starter copy reported this file as skipped; it has now been changed.
     $script:skipped = @($script:skipped | Where-Object { $_ -ne $path })
     $script:copied += "$path (added $($added -join ', '))"
