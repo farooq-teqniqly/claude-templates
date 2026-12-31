@@ -301,6 +301,8 @@ Describe "pre-push hook: a branch deletion (<Name>)" -ForEach @(
     BeforeAll {
         $script:dir = New-HookRepo $Hook
         $script:zero = "0" * 40
+        # New-HookRepo installs the hook as pre-commit; this one runs under its own name.
+        Move-Item (Join-Path $script:dir ".git/test-hooks/pre-commit") (Join-Path $script:dir ".git/test-hooks/pre-push")
         & git -C $script:dir commit -q --allow-empty --no-verify -m "test: one"
     }
     AfterAll { Remove-Item $script:dir -Recurse -Force -ErrorAction SilentlyContinue }
@@ -311,7 +313,7 @@ Describe "pre-push hook: a branch deletion (<Name>)" -ForEach @(
             $refs = "(delete) $script:zero refs/heads/a $('a' * 40)`n(delete) $script:zero refs/heads/b $('b' * 40)`n"
             # From a file: a PowerShell pipe would add a CRLF line that git never sends.
             Write-Lf (Join-Path $script:dir ".git/refs-in") $refs
-            $output = & sh -c 'sh .git/test-hooks/pre-commit origin < .git/refs-in' 2>&1 | Out-String
+            $output = & sh -c 'sh .git/test-hooks/pre-push origin < .git/refs-in' 2>&1 | Out-String
             $code = $LASTEXITCODE
         } finally {
             Pop-Location
