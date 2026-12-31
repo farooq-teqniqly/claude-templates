@@ -218,7 +218,10 @@ and any up-to-date requirement. GitHub offers rulesets on private repos only wit
 
 A repo protected by an earlier version of this script has its required checks in classic
 protection, not in the ruleset. Run with `-Force -WhatIf`, then with `-Force`, check the ruleset
-in the repository settings, and only then remove classic protection.
+in the repository settings, and only then remove classic protection. The ruleset does not carry
+over classic requirements such as approvals, code owner review, resolved conversations, signed
+commits, an up-to-date branch or push restrictions; keep classic protection if you still need any
+of them.
 
 A .NET repo bootstrapped from an earlier version of the starter fails `sonarqube-analysis` on
 Dependabot pull requests, which cannot read `SONAR_TOKEN`, and so cannot merge them. Copy the

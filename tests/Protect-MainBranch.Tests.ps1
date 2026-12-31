@@ -192,6 +192,7 @@ Describe "Protect-MainBranch with the <Starter> workflow" -ForEach @(
 
         Get-Writes | Should -HaveCount 1
         "$warnings" | Should -Not -BeLike "*will not require*"
+        "$warnings" | Should -BeLike "*does not carry over*approvals, code owner review*"
     }
 
     It "accepts classic protection whose required checks are null" {

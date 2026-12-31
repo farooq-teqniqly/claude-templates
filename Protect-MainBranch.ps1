@@ -185,7 +185,10 @@ if ($classic.Code -eq 0) {
         $old += @(Get-Property $required "contexts" | Where-Object { $_ -and $listedNames -notcontains $_ } |
             ForEach-Object { [pscustomobject]@{ context = $_ } })
         $unrequired = @(Get-Unenforced $old "app_id" $checks)
-        $text = "Remove it in the repository settings only after the ruleset is in place, if the ruleset is to replace it."
+        $text = "Remove it in the repository settings only after the ruleset is in place, if the ruleset is to replace it." +
+            " The ruleset does not carry over classic requirements such as approvals, code owner review, resolved" +
+            " conversations, signed commits, an up-to-date branch or push restrictions; keep classic protection if you" +
+            " still need any of them."
         if ($unrequired.Count -gt 0) { $text += " It requires checks the ruleset will not require: $($unrequired -join ', ')." }
         $text
     }
