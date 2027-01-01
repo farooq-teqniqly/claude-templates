@@ -36,6 +36,7 @@ jobs:
               - "starter/**"
               - "starter-js/**"
               - "js-app/**"
+              - "skills/**"
               - "CLAUDE-*.md"
               - "README.md"
               - ".github/workflows/**"

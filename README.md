@@ -9,6 +9,8 @@ pr-center, cloudfare-identity, and others).
 
 - [Layout](#layout)
 - [Bootstrapping a new project](#bootstrapping-a-new-project)
+  - [With Claude Code](#with-claude-code)
+  - [By hand](#by-hand)
   - [What the script does](#what-the-script-does)
   - [Vanilla JavaScript projects](#vanilla-javascript-projects)
   - [Required tooling](#required-tooling)
@@ -35,13 +37,44 @@ pr-center, cloudfare-identity, and others).
 | `starter-js/` | JS counterpart of `starter/`: `package.json` is generated, the rest is `.editorconfig`, `.gitignore`, `.nvmrc`, ESLint/Prettier/Vitest config, `.pr_agent.toml`, `.githooks/` (Prettier + ESLint pre-commit, full-suite pre-push), `.github/` (Node CI, Dependabot), `sonar-project.properties` and `scripts/install-hooks.js`. The stack-neutral parts of `starter/` (`.claude/`, `docs/agents/`, `commit-msg` hook, `.gitattributes`, Markdown lint, PR description check) are reused, not duplicated. |
 | `js-app/` | App scaffolds for `-Stack js`: `frontend/` (static `src/web`, a dev server), `api/` (Cloudflare Worker with a health route) and `both/` (the Worker config that serves `src/web` as static assets with the Worker on `/api/*`). `ddd/` is the ESLint rule for layer and bounded-context boundaries, added by `-IncludeDdd`. |
 | `Initialize-Project.ps1` | Bootstrap script (Windows PowerShell 5.1 compatible). |
+| `Complete-Bootstrap.ps1` | Checks the required tools before a bootstrap, and creates the triage labels and installs the skills plugin after it. |
+| `skills/bootstrap-repo/` | Claude Code skill that runs the whole bootstrap (see [With Claude Code](#with-claude-code)), and `setup-sonarcloud.sh`, the wizard for the SonarCloud steps only a person can do. |
 | `Protect-MainBranch.ps1` | Protects the default branch on GitHub after the first push (see [Post-bootstrap setup](#post-bootstrap-setup)). |
 
 ## Bootstrapping a new project
 
+### With Claude Code
+
+The `bootstrap-repo` skill reads the new repo and its issues, chooses the options, runs the scripts
+below, fills in `CLAUDE.md` and the README, verifies the result, and takes it through the first pull
+request to a protected `main`. It stops for your approval before it commits, merges or protects. It
+covers what the scripts cover: one .NET or vanilla JavaScript project per repo.
+
+Install it once, as a link, so that it always matches this checkout. From the root of this repo:
+
+```powershell
+New-Item -ItemType Directory -Force "$HOME\.claude\skills" | Out-Null
+New-Item -ItemType Junction -Path "$HOME\.claude\skills\bootstrap-repo" -Target "$PWD\skills\bootstrap-repo"
+```
+
+On Linux or macOS: `mkdir -p ~/.claude/skills && ln -s "$PWD/skills/bootstrap-repo" ~/.claude/skills/`.
+
+Then start Claude Code in a clone of the new repo and run `/bootstrap-repo`.
+
+### By hand
+
+From a clone of the new repo, with this repo cloned next to it, check the tools and your access first.
+This writes nothing:
+
 ```powershell
 git clone https://github.com/farooq-teqniqly/claude-templates
 cd <your-new-repo>
+..\claude-templates\Complete-Bootstrap.ps1 -TargetDir . [-Stack js] -CheckOnly
+```
+
+Then scaffold:
+
+```powershell
 ..\claude-templates\Initialize-Project.ps1 -TargetDir . -ProjectName MyApp [-IncludeDdd]
 dotnet tool restore
 ```
@@ -134,7 +167,7 @@ skipping the lint, so document them in the new repo's README as required tooling
 
 New repos use [Matt Pocock's skills](https://github.com/mattpocock/skills), a Claude Code plugin.
 `.claude/settings.json` enables it, pinned to the commit of release 1.3.2, but each developer still
-has to install it. From the new repo:
+has to install it. `Complete-Bootstrap.ps1` does that for you. By hand, from the new repo:
 
 ```powershell
 claude plugin marketplace add mattpocock/skills@d1478fcb140db0b93c0c8df17bcfd311844749d0
@@ -178,11 +211,19 @@ every PR.
 The first analysis of a new SonarCloud project can fail the quality gate with nothing wrong in
 the code (the gate status is `NONE`, with no conditions). Rerun the failed job once.
 
-Create the triage labels the skills use (`wontfix` exists in every new GitHub repo):
+For SonarCloud, `setup-sonarcloud.sh` walks you through creating the project, turning off its automatic
+analysis (CI analysis fails while it is on) and storing the token as a secret. Run it in a terminal;
+on Windows name Git's bash, because plain `bash` can be WSL's:
 
 ```powershell
-"needs-triage", "needs-info", "ready-for-agent", "ready-for-human" |
-    ForEach-Object { gh label create $_ }
+& "C:\Program Files\Git\bin\bash.exe" ..\claude-templates\skills\bootstrap-repo\setup-sonarcloud.sh .
+```
+
+Create the triage labels the skills use and install the [skills plugin](#skills-and-workflow). It is
+safe to run again, and skips what is already there:
+
+```powershell
+..\claude-templates\Complete-Bootstrap.ps1 -TargetDir . [-Stack js]
 ```
 
 Once the bootstrap files are pushed, protect the default branch. The script needs an
@@ -233,7 +274,7 @@ Dependabot pull requests, which cannot read `SONAR_TOKEN`, and so cannot merge t
 CI lints this repo's own Markdown with the starter's rules. Run the same check with:
 
 ```powershell
-npx markdownlint-cli2@0.25.0 --config starter/.markdownlint-cli2.yaml "starter*/**/*.md"
+npx markdownlint-cli2@0.25.0 --config starter/.markdownlint-cli2.yaml "starter*/**/*.md" "skills/**/*.md"
 ```
 
 The starter git hooks are covered by `tests/Git-Hooks.Tests.ps1`, which makes real commits in
@@ -247,7 +288,7 @@ version pinned in `starter/global.json` (10.0.300 or a later feature band) on `P
 each scaffold, so they need Node.js 22.19.0 or newer and network access. CI runs them on Linux with
 Pester 5.7.1, and skips them on pull requests that change none of the paths filtered in
 `.github/workflows/pester.yml`. The `pr-review-loop` tests in `tests/Pr-Review-Loop.Tests.ps1` need
-`bash` and `jq`.
+`bash` and `jq`, and the SonarCloud wizard tests in `tests/Setup-SonarCloud.Tests.ps1` need `bash`.
 
 ```powershell
 # One-time: install Pester 5 (the Windows PowerShell 5.1 built-in is Pester 3 and won't work)
