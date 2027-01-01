@@ -23,6 +23,11 @@ Describe "Starter workflow <Name>" -ForEach $workflows {
         [regex]::Matches($script:text, 'persist-credentials: false').Count | Should -Be $checkouts
     }
 
+    It "runs no package install scripts" {
+        [regex]::Matches($script:text, '(?m)\bnpm (ci|install)\b.*$') |
+            ForEach-Object { $_.Value | Should -Match '--ignore-scripts' }
+    }
+
     It "grants no permissions by default" {
         $script:text | Should -Match '(?m)^permissions: \{\}$'
     }
