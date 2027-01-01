@@ -30,4 +30,4 @@ jobs:
 
       # Uses the starter's rules, so the template meets what it ships.
       - name: Lint Markdown
-        run: markdownlint-cli2 --config starter/.markdownlint-cli2.yaml "starter*/**/*.md"
+        run: markdownlint-cli2 --config starter/.markdownlint-cli2.yaml "starter*/**/*.md" "skills/**/*.md"
