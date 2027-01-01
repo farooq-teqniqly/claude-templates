@@ -15,4 +15,6 @@ globs:
   - ".github/*.md"
   - "docs/**/*.md"
 ignores:
+  # Claude Code keeps its git worktrees here: whole checkouts of other branches.
+  - ".claude/worktrees/**"
   - "docs/pr-reviews/**"
