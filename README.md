@@ -288,7 +288,8 @@ version pinned in `starter/global.json` (10.0.300 or a later feature band) on `P
 each scaffold, so they need Node.js 22.19.0 or newer and network access. CI runs them on Linux with
 Pester 5.7.1, and skips them on pull requests that change none of the paths filtered in
 `.github/workflows/pester.yml`. The `pr-review-loop` tests in `tests/Pr-Review-Loop.Tests.ps1` need
-`bash` and `jq`, and the SonarCloud wizard tests in `tests/Setup-SonarCloud.Tests.ps1` need `bash`.
+`bash`, `jq` and GNU `timeout` (on macOS, install coreutils), and the SonarCloud wizard tests in
+`tests/Setup-SonarCloud.Tests.ps1` need `bash`.
 
 ```powershell
 # One-time: install Pester 5 (the Windows PowerShell 5.1 built-in is Pester 3 and won't work)

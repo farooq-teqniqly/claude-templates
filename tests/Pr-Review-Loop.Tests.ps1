@@ -1,7 +1,7 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
 
 # Runs the pr-review-loop skill's scripts against a stub gh that serves canned API responses.
-# Needs bash and jq.
+# Needs bash, jq and GNU timeout.
 
 BeforeAll {
     $script:Skill = Join-Path (Split-Path $PSScriptRoot -Parent) "starter/.claude/skills/pr-review-loop"
@@ -107,8 +107,12 @@ if [ -n "`$filter" ]; then jq -r "`$filter" '$api'/`$file.json; else cat '$api'/
         $r.Output | Should -Match "Everything has reported"
     }
 
-    # In Git Bash a here-string hangs on 65,536 to about 65,660 characters, so this only catches
-    # one on Windows.
+    # In Git Bash a here-string hangs on 65,536 to about 65,660 characters. The next test only
+    # catches one on Windows; this one also does in CI, which runs on Linux.
+    It "uses no here-string in <_>" -ForEach "wait-for-bots.sh", "bot-findings.sh" {
+        Get-Content (Join-Path $script:Skill $_) -Raw | Should -Not -Match '<<<'
+    }
+
     It "finishes when the <Response> response is just over 64 KB" -ForEach @(
         @{ Response = "comments" }, @{ Response = "workflows" }, @{ Response = "runs" }, @{ Response = "statuses" }
     ) {
@@ -198,8 +202,8 @@ if [ -n "`$filter" ]; then jq -r "`$filter" '$api'/`$file.json; else cat '$api'/
         $r.Output | Should -Match "check build: in_progress"
     }
 
-    It "rejects a timeout that is not a whole number" {
-        $r = Invoke-Script "wait-for-bots.sh" "7 8m 0" -LimitSeconds 60
+    It "rejects the timeout <_>" -ForEach "8m", "-1", "9223372036854775808" {
+        $r = Invoke-Script "wait-for-bots.sh" "7 $_ 0" -LimitSeconds 60
 
         $r.ExitCode | Should -Be 2
         $r.Output | Should -Match "must be a whole number"

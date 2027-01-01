@@ -4,18 +4,20 @@
 # Exit 0: everything has reported (passing or not; read it with bot-findings.sh). Prints the head
 # commit it waited on.
 # Exit 1: timed out; prints what is still missing.
-# Exit 2: the timeout is not a whole number.
+# Exit 2: the timeout is not a whole number of seconds, or has more than 6 digits.
 set -euo pipefail
 
 pr="${1:?usage: wait-for-bots.sh <pr-number> [timeout-seconds] [poll-seconds]}"
 # SKILL.md gives the call 600 seconds. The default leaves room for two more intervals after the
-# last check before the deadline, the second one for the extra poll, and for their GitHub reads.
+# last check before the deadline, the second one for the extra poll, and for 30 seconds of GitHub
+# reads in each. A poll normally takes about 5; if GitHub is much slower, the shell may end the call
+# before the list of what is missing is printed.
 timeout="${2:-480}"
 interval="${3:-30}"
 reviewers_file="$(dirname "$0")/reviewers.txt"
 
-if [[ ! "$timeout" =~ ^[0-9]+$ ]]; then
-  echo "timeout-seconds must be a whole number, not '$timeout'." >&2
+if [[ ! "$timeout" =~ ^[0-9]{1,6}$ ]]; then
+  echo "timeout-seconds must be a whole number of at most 6 digits, not '$timeout'." >&2
   exit 2
 fi
 # Without the base, bash reads a leading zero as octal and fails on 08.
