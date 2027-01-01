@@ -1,7 +1,7 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
 
 # Runs the pr-review-loop skill's scripts against a stub gh that serves canned API responses.
-# Needs bash and jq.
+# Needs bash, jq and GNU timeout.
 
 BeforeAll {
     $script:Skill = Join-Path (Split-Path $PSScriptRoot -Parent) "starter/.claude/skills/pr-review-loop"
@@ -13,12 +13,14 @@ BeforeAll {
     }
 
     # Runs through a git alias, so on Windows this finds Git's bash and not WSL's.
-    function Invoke-Script([string] $Name, [string] $Arguments) {
+    # A limit in seconds kills a script that hangs, which then exits with 124.
+    function Invoke-Script([string] $Name, [string] $Arguments, [int] $LimitSeconds = 0) {
         $savedPath = $env:PATH
         $env:PATH = (Join-Path $script:dir "bin") + [System.IO.Path]::PathSeparator + $env:PATH
         try {
             $path = (Join-Path $script:dir "skill/$Name").Replace("\", "/")
-            $output = & git -c "alias.run=!bash '$path' $Arguments" run 2>&1 | Out-String
+            $limit = if ($LimitSeconds) { "timeout -k 5 $LimitSeconds " } else { "" }
+            $output = & git -c "alias.run=!${limit}bash '$path' $Arguments" run 2>&1 | Out-String
             [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
         } finally {
             $env:PATH = $savedPath
@@ -27,6 +29,14 @@ BeforeAll {
 
     function Set-Response([string] $Name, $Value) {
         Write-Lf (Join-Path $script:dir "api/$Name.json") (ConvertTo-Json -InputObject $Value -Depth 9)
+    }
+
+    # Pads a canned response with trailing spaces inside its last line, to an exact size.
+    function Expand-Response([string] $Name, [int] $Length) {
+        $path = Join-Path $script:dir "api/$Name.json"
+        $text = [System.IO.File]::ReadAllText($path).TrimEnd()
+        $last = $text.Length - 1
+        Write-Lf $path ($text.Substring(0, $last) + (" " * ($Length - $text.Length)) + $text[$last])
     }
 
     function New-Run([string] $Name, [string] $Status = "completed", $Conclusion = "success") {
@@ -97,6 +107,34 @@ if [ -n "`$filter" ]; then jq -r "`$filter" '$api'/`$file.json; else cat '$api'/
         $r.Output | Should -Match "Everything has reported"
     }
 
+    # In Git Bash a here-string hangs on 65,536 to about 65,660 characters. The next test only
+    # catches one on Windows; this one also does in CI, which runs on Linux.
+    It "uses no here-string in <_>" -ForEach "wait-for-bots.sh", "bot-findings.sh" {
+        Get-Content (Join-Path $script:Skill $_) -Raw | Should -Not -Match '<<<'
+    }
+
+    It "finishes when the <Response> response is just over 64 KB" -ForEach @(
+        @{ Response = "comments" }, @{ Response = "workflows" }, @{ Response = "runs" }, @{ Response = "statuses" }
+    ) {
+        Expand-Response $Response 65600
+
+        $r = Invoke-Script "wait-for-bots.sh" "7 30 0" -LimitSeconds 60
+
+        $r.ExitCode | Should -Be 0 -Because "124 means it hung. Output: $($r.Output)"
+        $r.Output | Should -Match "Everything has reported"
+    }
+
+    It "does not report an all-clear when jq fails on the <Response> response" -ForEach @(
+        @{ Response = "comments" }, @{ Response = "workflows" }, @{ Response = "runs" }, @{ Response = "statuses" }
+    ) {
+        Write-Lf (Join-Path $script:dir "api/$Response.json") "not json"
+
+        $r = Invoke-Script "wait-for-bots.sh" "7 0 0"
+
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match "a GitHub read failed"
+    }
+
     It "names what is missing on timeout: <Case>" -ForEach @(
         @{ Case = "a check still running"; Missing = "check build: in_progress"; Setup = {
             Set-Response runs @{ check_runs = @((New-Run "build" "in_progress" $null), (New-Run "sonarqube-analysis" "completed" "skipped"), (New-Run "GitGuardian Security Checks")) } } }
@@ -153,6 +191,36 @@ if [ -n "`$filter" ]; then jq -r "`$filter" '$api'/`$file.json; else cat '$api'/
         $r.ExitCode | Should -Be 1
         $r.Output | Should -Match "Qodo review still running"
         @(Get-Content (Join-Path $script:dir "api/comment-reads")) | Should -HaveCount 2
+    }
+
+    It "times out when the timeout has a leading zero" {
+        Set-Response runs @{ check_runs = @((New-Run "build" "in_progress" $null)) }
+
+        $r = Invoke-Script "wait-for-bots.sh" "7 08 1" -LimitSeconds 60
+
+        $r.ExitCode | Should -Be 1 -Because "124 means it never timed out. Output: $($r.Output)"
+        $r.Output | Should -Match "check build: in_progress"
+    }
+
+    It "rejects the timeout <_>" -ForEach "8m", "-1", "9223372036854775808" {
+        $r = Invoke-Script "wait-for-bots.sh" "7 $_ 0" -LimitSeconds 60
+
+        $r.ExitCode | Should -Be 2
+        $r.Output | Should -Match "must be a whole number"
+    }
+
+    It "leaves room for the extra poll within the shell timeout that SKILL.md gives" {
+        $text = Get-Content (Join-Path $script:Skill "wait-for-bots.sh") -Raw
+        $timeout = [int][regex]::Match($text, '(?m)^timeout="\$\{2:-(\d+)\}"').Groups[1].Value
+        $interval = [int][regex]::Match($text, '(?m)^interval="\$\{3:-(\d+)\}"').Groups[1].Value
+        $skill = Get-Content (Join-Path $script:Skill "SKILL.md") -Raw
+        $shell = 60 * [int][regex]::Match($skill, 'a (\d+)-minute timeout').Groups[1].Value
+
+        $timeout | Should -BeGreaterThan 0
+        $interval | Should -BeGreaterThan 0
+        # The last check before the deadline sleeps, polls, sleeps and polls again. Allow each
+        # poll 30 seconds of GitHub reads.
+        $timeout + 2 * ($interval + 30) | Should -BeLessOrEqual $shell
     }
 
     It "accepts a finished review that quotes the busy heading" {
