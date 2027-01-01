@@ -57,7 +57,7 @@ Describe "Protect-MainBranch with the <Starter> workflow" -ForEach @(
         New-Item -ItemType Directory "$script:repo/.github/workflows" -Force | Out-Null
         Copy-Item "$script:root/$Starter/.github/workflows/*.yaml" "$script:repo/.github/workflows"
         $script:expected = @("changes", "build", "workflow-lint", "sonarqube-analysis")
-        if ($Starter -eq "starter") { $script:expected += "docs-lint" }
+        if ($Starter -eq "starter") { $script:expected += "docs-lint", "attribution" }
         $script:expected += "GitGuardian Security Checks"
     }
 
@@ -85,7 +85,9 @@ Describe "Protect-MainBranch with the <Starter> workflow" -ForEach @(
     It "does not require a job the repo has removed, or GitGuardian when skipped" {
         $ci = "$script:repo/.github/workflows/ci.yaml"
         (Get-Content $ci -Raw).Replace("  sonarqube-analysis:", "  other:") | Set-Content $ci
-        Remove-Item "$script:repo/.github/workflows/docs-lint.yaml" -ErrorAction SilentlyContinue
+        "docs-lint", "pr-description" | ForEach-Object {
+            Remove-Item "$script:repo/.github/workflows/$_.yaml" -ErrorAction SilentlyContinue
+        }
 
         & $script:protect -TargetDir $script:repo -SkipGitGuardian -WarningVariable warnings -WarningAction SilentlyContinue
 

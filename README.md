@@ -201,14 +201,14 @@ Then apply:
 
 The script creates one ruleset named `main` with no bypass. Changes then reach the branch only
 through pull requests, merged by squash, that pass the `changes`, `build`, `workflow-lint`,
-`sonarqube-analysis` and GitGuardian checks, plus `docs-lint` where the repo has
-`docs-lint.yaml`. The ruleset does not require a branch to be up to date before merging. Jobs
-you removed are not required. Pass `-SkipGitGuardian` if the GitGuardian app is not installed on
-the repo. To get past a failing check you have to edit the ruleset.
+`sonarqube-analysis` and GitGuardian checks, plus `docs-lint` and `attribution` where the repo has
+`docs-lint.yaml` and `pr-description.yaml`. The ruleset does not require a branch to be up to date
+before merging. Jobs you removed are not required. Pass `-SkipGitGuardian` if the GitGuardian app is
+not installed on the repo. To get past a failing check you have to edit the ruleset.
 
 A required check is matched by its job ID. Giving one of those jobs a `name:` or a matrix stops
 the check from reporting and blocks every pull request. A `paths` filter on the `pull_request`
-trigger of `docs-lint.yaml` blocks the pull requests it filters out.
+trigger of `docs-lint.yaml` or `pr-description.yaml` blocks the pull requests it filters out.
 
 An existing `main` ruleset is kept, with a warning. `-Force` overwrites the whole ruleset with
 the script's values, so other rules and required checks are removed and settings such as

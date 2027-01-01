@@ -12,8 +12,9 @@
     protection is never changed; the script warns when the branch has it.
 
     The required checks are the changes, build, workflow-lint and sonarqube-analysis jobs found
-    in the repo's .github/workflows/ci.yaml, and docs-lint from docs-lint.yaml when that file
-    exists, so a deleted job is never waited for, plus GitGuardian.
+    in the repo's .github/workflows/ci.yaml, docs-lint from docs-lint.yaml and attribution from
+    pr-description.yaml when those files exist, so a deleted job is never waited for, plus
+    GitGuardian.
 
 .PARAMETER TargetDir
     Root of the bootstrapped repo. Must be a clone with a GitHub remote.
@@ -128,10 +129,10 @@ if (-not (Test-Path -LiteralPath $ciPath)) {
 }
 
 $expected = @(@{ Path = $ciPath; Jobs = "changes", "build", "workflow-lint", "sonarqube-analysis" })
-# Only the .NET starter ships this workflow.
-$docsLintPath = Join-Path $TargetDir ".github/workflows/docs-lint.yaml"
-if (Test-Path -LiteralPath $docsLintPath) {
-    $expected += @{ Path = $docsLintPath; Jobs = @("docs-lint") }
+# A repo may have neither of these, so a missing file is not worth a warning.
+foreach ($optional in @(@{ File = "docs-lint.yaml"; Job = "docs-lint" }, @{ File = "pr-description.yaml"; Job = "attribution" })) {
+    $path = Join-Path $TargetDir ".github/workflows/$($optional.File)"
+    if (Test-Path -LiteralPath $path) { $expected += @{ Path = $path; Jobs = @($optional.Job) } }
 }
 
 $checks = @()
