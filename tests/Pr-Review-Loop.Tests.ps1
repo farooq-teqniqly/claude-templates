@@ -136,6 +136,25 @@ if [ -n "`$filter" ]; then jq -r "`$filter" '$api'/`$file.json; else cat '$api'/
         @(Get-Content (Join-Path $script:dir "api/comment-reads")) | Should -HaveCount 4
     }
 
+    It "confirms a first all-clear that comes at the timeout with one extra poll" {
+        $r = Invoke-Script "wait-for-bots.sh" "7 0 0"
+
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        @(Get-Content (Join-Path $script:dir "api/comment-reads")) | Should -HaveCount 2
+    }
+
+    It "times out when the extra poll is not clear" {
+        Set-Response "comments-2" @(
+            @{ user = @{ login = "qodo-code-review[bot]"; type = "Bot" }; body = "Code Review by Qodo $script:assessed" }
+            @{ user = @{ login = "qodo-code-review[bot]"; type = "Bot" }; body = "`n<h3>Qodo is busy working</h3>" })
+
+        $r = Invoke-Script "wait-for-bots.sh" "7 0 0"
+
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match "Qodo review still running"
+        @(Get-Content (Join-Path $script:dir "api/comment-reads")) | Should -HaveCount 2
+    }
+
     It "accepts a finished review that quotes the busy heading" {
         Set-Response comments @(@{ user = @{ login = "qodo-code-review[bot]"; type = "Bot" }
                 body = "Code Review by Qodo $script:assessed`n> <h3>Qodo is busy working</h3>" })
