@@ -1,4 +1,4 @@
-# Markdown lint for the root documents, .github/ and docs/, run by .github/workflows/docs-lint.yaml.
+# Markdown lint for the root documents, .claude/, .github/ and docs/, run by .github/workflows/docs-lint.yaml.
 # Rules that fight this repo's prose style (hard-wrapped lines, tables, inline HTML) are off;
 # the rest are on, including link-fragment checking (MD051).
 config:
@@ -11,7 +11,10 @@ config:
     siblings_only: true
 globs:
   - "*.md"
+  - ".claude/**/*.md"
   - ".github/*.md"
   - "docs/**/*.md"
 ignores:
+  # Claude Code keeps its git worktrees here: whole checkouts of other branches.
+  - ".claude/worktrees/**"
   - "docs/pr-reviews/**"

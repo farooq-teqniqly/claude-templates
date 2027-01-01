@@ -63,7 +63,7 @@ lint_staged() {
 
 	if [ -s "$tmp/scripts" ]; then
 		require_tool shellcheck "shell scripts" || return 1
-		xargs -0 shellcheck <"$tmp/scripts" || return 1
+		xargs -0 shellcheck -- <"$tmp/scripts" || return 1
 	fi
 
 	return 0
@@ -115,6 +115,21 @@ docs_reminder() {
 	return 0
 }
 
+# `git commit <path>` runs the hook on a temporary index (next-index-*), so re-staging here would
+# leave the unformatted content in the real one. Stop when formatting changed a file; the next
+# attempt finds it formatted and passes.
+restage() {
+	case "${GIT_INDEX_FILE:-}" in
+	*next-index-*)
+		changed=$(xargs -0 git --literal-pathspecs -c core.quotePath=false diff --name-only -- <"$1")
+		[ -z "$changed" ] && return 0
+		printf 'pre-commit: formatted these files, run the same commit again:\n%s\n' "$changed" >&2
+		return 1
+		;;
+	esac
+	xargs -0 git --literal-pathspecs add -- <"$1"
+}
+
 docs_reminder
 
 reject_partially_staged '*.js' '*.mjs' '*.cjs' '*.ts' '*.json' '*.jsonc' '*.css' '*.html' '*.yml' '*.yaml' \
@@ -135,7 +150,7 @@ fi
 
 # One run for all files: tool startup dominates the cost. `--` guards a name starting with "-".
 xargs -0 node_modules/.bin/prettier --write --log-level warn -- <"$tmp/format"
-xargs -0 git --literal-pathspecs add -- <"$tmp/format"
+restage "$tmp/format"
 
 # Lint staged JavaScript after formatting so ESLint sees the formatted content. Scoped to the
 # staged files: whole-repo lint runs in pre-push and CI.
