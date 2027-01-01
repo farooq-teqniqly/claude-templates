@@ -153,7 +153,7 @@ Describe "Initialize-Project.ps1 skills setup for <Name>" -ForEach @(
         }
 
         $LASTEXITCODE | Should -Be 0 -Because $out
-        $out | Should -Match "Linting: 6 files" -Because "CLAUDE.md, the baseline, the Copilot instructions and docs/agents are covered"
+        $out | Should -Match "Linting: 7 files" -Because "CLAUDE.md, the baseline, the review skill, the Copilot instructions and docs/agents are covered"
         $workflow | Should -Match "(?m)^        run: markdownlint-cli2$" -Because "CI must run the same command"
     }
 

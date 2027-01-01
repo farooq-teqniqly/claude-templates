@@ -59,13 +59,13 @@ BeforeAll {
         Write-Lf (Join-Path $Dir ".git/info/exclude") "node_modules/`n"
     }
 
-    function Invoke-Commit([string] $Dir, [string] $Message = "test: commit") {
+    function Invoke-Commit([string] $Dir, [string] $Message = "test: commit", [string[]] $Paths = @()) {
         $msg = Join-Path $Dir ".git/test-message"
         Write-Lf $msg $Message
         $savedPath = $env:PATH
         $env:PATH = (Join-Path $Dir ".git/bin") + [System.IO.Path]::PathSeparator + $env:PATH
         try {
-            $output = & git -C $Dir commit -F $msg 2>&1 | Out-String
+            $output = & git -C $Dir commit -F $msg -- @Paths 2>&1 | Out-String
             [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
         } finally {
             $env:PATH = $savedPath
@@ -142,6 +142,26 @@ Describe "pre-commit hook: <Name>" -ForEach $variants {
 
         $r.ExitCode | Should -Be 0 -Because $r.Output
         [System.IO.File]::ReadAllText($other) | Should -BeExactly "edited`n"
+    }
+
+    It "stops a commit by path that formatting changed, then commits it cleanly" {
+        $path = Join-Path $script:dir "a.$Ext"
+        Write-Lf $path "one`n"
+        & git -C $script:dir add -A
+        (Invoke-Commit $script:dir).ExitCode | Should -Be 0
+        # Formats once only, as a real formatter does; the default stub appends on every run.
+        $stub = if ($Ext -eq "cs") { ".git/bin/dotnet" } else { "node_modules/.bin/prettier" }
+        Write-Lf (Join-Path $script:dir $stub) "#!/bin/sh`n[ `"`$1`" = tool ] && exit 0`nfor f in `"`$@`"; do [ -f `"`$f`" ] && printf 'formatted\n' >`"`$f`"; done; exit 0`n"
+        Write-Lf $path "edited`n"
+
+        $first = Invoke-Commit $script:dir -Paths "a.$Ext"
+        $second = Invoke-Commit $script:dir -Paths "a.$Ext"
+
+        $first.ExitCode | Should -Not -Be 0
+        $first.Output | Should -Match "run the same commit again:\s+a\.$Ext"
+        $second.ExitCode | Should -Be 0 -Because $second.Output
+        (& git -C $script:dir show "HEAD:a.$Ext") | Should -BeExactly "formatted"
+        (& git -C $script:dir status --porcelain) | Should -BeNullOrEmpty
     }
 
     It "commits a deletion without running the formatter" {
@@ -294,6 +314,61 @@ Describe "pre-push hook: starter (.NET)" {
     }
 }
 
+Describe "pre-push hook: which pushes run the checks (<Name>)" -ForEach @(
+    @{ Name = "starter"; Hook = "starter/.githooks/pre-push"; Tool = "dotnet" }
+    @{ Name = "starter-js"; Hook = "starter-js/.githooks/pre-push"; Tool = "npm" }
+) {
+    BeforeEach {
+        $script:dir = New-HookRepo $Hook
+        Move-Item (Join-Path $script:dir ".git/test-hooks/pre-commit") (Join-Path $script:dir ".git/test-hooks/pre-push")
+        $script:log = Join-Path $script:dir ".git/tool.log"
+        $stub = Join-Path $script:dir ".git/bin/$Tool"
+        Write-Lf $stub "#!/bin/sh`necho `"`$*`" >>'$($script:log.Replace("\", "/"))'`n"
+        if (-not $IsWindows) { & chmod +x $stub }
+        # `git remote add` sets no refs/remotes/origin/HEAD, unlike a clone.
+        $script:remote = "$($script:dir)-remote"
+        & git init -q --bare $script:remote
+        & git -C $script:dir remote add origin $script:remote
+        Write-Lf (Join-Path $script:dir "src/a.txt") "one`n"
+        & git -C $script:dir add -A
+        & git -C $script:dir commit -q --no-verify -m "test: one"
+        & git -C $script:dir push -q --no-verify origin HEAD:refs/heads/main
+
+        function Push-File([string] $Path) {
+            Write-Lf (Join-Path $script:dir $Path) "two`n"
+            & git -C $script:dir add -A
+            & git -C $script:dir commit -q --no-verify -m "test: two"
+            $savedPath = $env:PATH
+            $env:PATH = (Join-Path $script:dir ".git/bin") + [System.IO.Path]::PathSeparator + $env:PATH
+            try {
+                $output = & git -C $script:dir push origin HEAD:refs/heads/topic 2>&1 | Out-String
+                [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
+            } finally {
+                $env:PATH = $savedPath
+            }
+        }
+    }
+    AfterEach { Remove-Item $script:dir, $script:remote -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It "skips a new docs-only branch when the remote has no HEAD ref" {
+        $r = Push-File "README.md"
+
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $r.Output | Should -Match "docs-only push"
+        Get-ToolLog $script:dir | Should -BeNullOrEmpty
+    }
+
+    It "runs the checks when the only changed source file has a non-ASCII name" {
+        # With a HEAD ref, as in a clone, the hook compares with main and not with the empty tree.
+        & git -C $script:dir remote set-head origin main
+
+        $r = Push-File "src/caf$([char]0xE9).txt"
+
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        Get-ToolLog $script:dir | Should -Not -BeNullOrEmpty
+    }
+}
+
 Describe "pre-push hook: a branch deletion (<Name>)" -ForEach @(
     @{ Name = "starter"; Hook = "starter/.githooks/pre-push" }
     @{ Name = "starter-js"; Hook = "starter-js/.githooks/pre-push" }
@@ -336,6 +411,7 @@ Describe "commit-msg hook" {
     It "rejects <Case>" -ForEach @(
         @{ Case = "a Claude co-author trailer"; Text = "fix: a`n`nCo-Authored-By: Claude Opus <noreply@anthropic.com>" }
         @{ Case = "a generated-with line"; Text = "fix: a`n`n$([char]::ConvertFromUtf32(0x1F916)) Generated with [Claude Code](https://claude.com/claude-code)" }
+        @{ Case = "a claude[bot] co-author"; Text = "fix: a`n`nCo-Authored-By: claude[bot] <1+claude[bot]@users.noreply.github.com>" }
         @{ Case = "a session link"; Text = "fix: a`n`nClaude-Session: https://claude.ai/code/session_1" }
         @{ Case = "a trailer on a revert commit"; Text = "Revert `"fix: a`"`n`nCo-Authored-By: Claude <noreply@anthropic.com>" }
     ) {
@@ -348,6 +424,8 @@ Describe "commit-msg hook" {
     It "accepts <Case>" -ForEach @(
         @{ Case = "the project attribution line"; Text = "fix: a`n`n*Created by Farooq et Machina<sup>TM</sup>*" }
         @{ Case = "a human co-author"; Text = "fix: a`n`nCo-Authored-By: Ada <ada@example.com>" }
+        @{ Case = "a human co-author named Claude"; Text = "fix: a`n`nCo-Authored-By: Claude Dupont <claude@example.com>" }
+        @{ Case = "a co-author at a domain that only starts like Anthropic's"; Text = "fix: a`n`nCo-Authored-By: Jo <jo@anthropic.community>" }
         @{ Case = "prose that mentions a trailer"; Text = "docs: drop the Co-Authored-By: Claude rule" }
     ) {
         $r = Invoke-Commit $script:dir $Text

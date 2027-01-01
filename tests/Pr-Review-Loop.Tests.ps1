@@ -55,7 +55,13 @@ while [ `$# -gt 0 ]; do
     touch '$api/pull-read'
     ;;
   */actions/runs*) file=workflows ;;
-  */issues/*/comments) file=comments ;;
+  */issues/*/comments)
+    file=comments
+    # comments-<n>.json, when a test sets it up, answers the nth read.
+    echo x >>'$api/comment-reads'
+    n=`$(wc -l <'$api/comment-reads' | tr -d ' ')
+    if [ -e '$api/comments-'"`$n.json" ]; then file=comments-`$n; fi
+    ;;
   */check-runs) file=runs ;;
   */statuses) file=statuses ;;
   */commits/*) file=commit ;;
@@ -85,7 +91,7 @@ if [ -n "`$filter" ]; then jq -r "`$filter" '$api'/`$file.json; else cat '$api'/
     AfterEach { Remove-Item $script:dir -Recurse -Force -ErrorAction SilentlyContinue }
 
     It "stops waiting once every reviewer and check has reported" {
-        $r = Invoke-Script "wait-for-bots.sh" "7 0 0"
+        $r = Invoke-Script "wait-for-bots.sh" "7 30 0"
 
         $r.ExitCode | Should -Be 0 -Because $r.Output
         $r.Output | Should -Match "Everything has reported"
@@ -98,6 +104,11 @@ if [ -n "`$filter" ]; then jq -r "`$filter" '$api'/`$file.json; else cat '$api'/
             Set-Response comments @(@{ user = @{ login = "qodo-code-review[bot]"; type = "Bot" }; body = "Code Review by Qodo" }) } }
         @{ Case = "SonarCloud has not posted its result"; Missing = "SonarCloud Code Analysis: not started"; Setup = {
             Set-Response runs @{ check_runs = @((New-Run "sonarqube-analysis"), (New-Run "GitGuardian Security Checks")) } } }
+        @{ Case = "Qodo is still reviewing"; Missing = "Qodo review still running"; Setup = {
+            $qodo = @{ login = "qodo-code-review[bot]"; type = "Bot" }
+            Set-Response comments @(
+                @{ user = $qodo; body = "Code Review by Qodo $script:assessed" }
+                @{ user = $qodo; body = "`n<h3>Qodo is busy working</h3>" }) } }
         @{ Case = "no workflow has started"; Missing = "no workflow run has started"; Setup = {
             Set-Response workflows @{ workflow_runs = @() } } }
         @{ Case = "a workflow has jobs still to create"; Missing = "workflow CI: in_progress"; Setup = {
@@ -112,12 +123,34 @@ if [ -n "`$filter" ]; then jq -r "`$filter" '$api'/`$file.json; else cat '$api'/
         $r.Output | Should -Match "reviewers\.txt"
     }
 
+    It "needs two all-clears in a row, so a busy comment in between restarts the count" {
+        $qodo = @{ login = "qodo-code-review[bot]"; type = "Bot" }
+        Set-Response "comments-2" @(
+            @{ user = $qodo; body = "Code Review by Qodo $script:assessed" }
+            @{ user = $qodo; body = "`n<h3>Qodo is busy working</h3>" })
+
+        $r = Invoke-Script "wait-for-bots.sh" "7 30 0"
+
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $r.Output | Should -Match "at $script:Sha"
+        @(Get-Content (Join-Path $script:dir "api/comment-reads")) | Should -HaveCount 4
+    }
+
+    It "accepts a finished review that quotes the busy heading" {
+        Set-Response comments @(@{ user = @{ login = "qodo-code-review[bot]"; type = "Bot" }
+                body = "Code Review by Qodo $script:assessed`n> <h3>Qodo is busy working</h3>" })
+
+        $r = Invoke-Script "wait-for-bots.sh" "7 30 0"
+
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+    }
+
     It "does not wait for a reviewer that is not in reviewers.txt" {
         Write-Lf (Join-Path $script:dir "skill/reviewers.txt") "# none yet`n"
         Set-Response comments @()
         Set-Response runs @{ check_runs = @((New-Run "build"), (New-Run "sonarqube-analysis")) }
 
-        $r = Invoke-Script "wait-for-bots.sh" "7 0 0"
+        $r = Invoke-Script "wait-for-bots.sh" "7 30 0"
 
         $r.ExitCode | Should -Be 0 -Because $r.Output
     }
@@ -143,6 +176,19 @@ if [ -n "`$filter" ]; then jq -r "`$filter" '$api'/`$file.json; else cat '$api'/
 
         $r.Output | Should -Match "b\.js:4 \(comment 2\)\s+Still broken"
         $r.Output | Should -Not -Match "Answered finding"
+    }
+
+    It "fails when a push lands while it reads the inline comments" {
+        # The stub serves the pushed head from the second read on.
+        Set-Response pushed @{ head = @{ sha = "b" * 40 } }
+        $gh = Join-Path $script:dir "bin/gh"
+        $text = [System.IO.File]::ReadAllText($gh).Replace("file=inline ;;", "file=inline; touch '$((Join-Path $script:dir "api").Replace("\", "/"))/pull-read' ;;")
+        Write-Lf $gh $text
+
+        $r = Invoke-Script "bot-findings.sh" "7"
+
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match "STALE: the head moved"
     }
 
     It "fails when a push lands while it reads" {

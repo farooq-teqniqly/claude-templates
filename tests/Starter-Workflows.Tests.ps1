@@ -84,6 +84,7 @@ Describe "PR description check" {
     It "rejects <Case>" -ForEach @(
         @{ Case = "a generated-with line"; Body = "Adds x.`n`n$([char]::ConvertFromUtf32(0x1F916)) Generated with [Claude Code](https://claude.com/claude-code)" }
         @{ Case = "a co-author trailer"; Body = "Adds x.`n`nCo-Authored-By: Claude <noreply@anthropic.com>" }
+        @{ Case = "a claude[bot] co-author"; Body = "Adds x.`n`nCo-Authored-By: claude[bot] <1+claude[bot]@users.noreply.github.com>" }
         @{ Case = "a session link"; Body = "Adds x.`n`nhttps://claude.ai/code/session_1" }
     ) {
         $r = Invoke-Check $Body
@@ -95,6 +96,7 @@ Describe "PR description check" {
     It "accepts <Case>" -ForEach @(
         @{ Case = "the project attribution line"; Body = "Adds x.`n`n*Created by Farooq et Machina<sup>TM</sup>*" }
         @{ Case = "prose that mentions the tool"; Body = "Rejects lines generated with Claude Code." }
+        @{ Case = "a human co-author named Claude"; Body = "Adds x.`n`nCo-Authored-By: Claude Dupont <claude@example.com>" }
         @{ Case = "an empty description"; Body = " " }
     ) {
         $r = Invoke-Check $Body
