@@ -24,8 +24,13 @@ Describe "Starter workflow <Name>" -ForEach $workflows {
     }
 
     It "runs no package install scripts" {
-        [regex]::Matches($script:text, '(?m)\bnpm (ci|install)\b.*$') |
-            ForEach-Object { $_.Value | Should -Match '--ignore-scripts' }
+        # Every npm command but run and test must be one of these, so no alias or override slips by.
+        $allowed = @(
+            'npm ci --ignore-scripts'
+            'npm install --global --ignore-scripts "markdownlint-cli2@${MARKDOWNLINT_CLI2_VERSION}"'
+        )
+        [regex]::Matches($script:text, '(?m)\bnpm (?!run |test\b).*$') |
+            ForEach-Object { $_.Value | Should -BeIn $allowed }
     }
 
     It "grants no permissions by default" {

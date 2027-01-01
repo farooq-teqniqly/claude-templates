@@ -407,8 +407,9 @@ Describe "Initialize-Project.ps1 -Stack js -AppType <AppType> <Flags>" -ForEach 
         $script:package.overrides.ws | Should -Be "^8.23.4"
     }
 
-    It "writes a lockfile that npm 10, the CI major, accepts" {
-        $r = Invoke-Tool $script:dir "npx" @("--yes", "npm@10", "ci", "--dry-run", "--ignore-scripts")
+    # Installs the way the scaffold's CI does, so the tests below run without install scripts.
+    It "writes a lockfile that npm 10, the CI major, installs from" {
+        $r = Invoke-Tool $script:dir "npx" @("--yes", "npm@10", "ci", "--ignore-scripts")
         $r.ExitCode | Should -Be 0 -Because $r.Output
     }
 
@@ -418,8 +419,8 @@ Describe "Initialize-Project.ps1 -Stack js -AppType <AppType> <Flags>" -ForEach 
     }
 
     It "passes lint, the format check and the tests out of the box" {
-        foreach ($script in "lint", "format:check", "test") {
-            $r = Invoke-NpmScript $script:dir @("run", $script)
+        foreach ($script in "lint", "format:check", "test -- --coverage") {
+            $r = Invoke-NpmScript $script:dir (@("run") + $script.Split(" "))
             $r.ExitCode | Should -Be 0 -Because "npm run $script failed:`n$($r.Output)"
         }
     }
